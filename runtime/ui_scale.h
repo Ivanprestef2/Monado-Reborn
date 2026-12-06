@@ -121,6 +121,51 @@ static inline bool ui_scale_in_plate(const float box[4], const float plate[4]) {
            box[1] >= plate[1] - 2 && box[3] <= plate[3] + 2;
 }
 
+// Track stacked right-side notification plates on the same frame without duplicates.
+static inline void ui_scale_record_plate(const float plate[4], float (*plates)[4],
+                                         unsigned *count, unsigned cap) {
+    for (unsigned i = 0; i < *count; i++) {
+        if (fabsf(plates[i][0] - plate[0]) < 1.0f && fabsf(plates[i][1] - plate[1]) < 1.0f &&
+            fabsf(plates[i][2] - plate[2]) < 1.0f && fabsf(plates[i][3] - plate[3]) < 1.0f)
+            return;
+    }
+    if (*count >= cap) return;
+    for (int k = 0; k < 4; k++) plates[*count][k] = plate[k];
+    (*count)++;
+}
+
+static inline bool ui_scale_in_plates(const float box[4], const float (*plates)[4], unsigned count) {
+    for (unsigned i = 0; i < count; i++)
+        if (ui_scale_in_plate(box, plates[i])) return true;
+    return false;
+}
+
+static inline bool ui_scale_near_plates(const float box[4], const float (*plates)[4], unsigned count,
+                                        float pad_x, float pad_top, float pad_bottom) {
+    for (unsigned i = 0; i < count; i++) {
+        const float *p = plates[i];
+        if (box[2] >= p[0] - pad_x && box[0] <= p[2] + pad_x &&
+            box[3] >= p[1] - pad_top && box[1] <= p[3] + pad_bottom)
+            return true;
+    }
+    return false;
+}
+
+// The auto-run status icon sits just left of the circular minimap's upper edge.
+static inline bool ui_scale_minimap_side_icon(const float box[4], float minimap_left, float w, float h) {
+    return box[0] >= minimap_left - 0.045f * w && box[2] <= minimap_left + 0.02f * w &&
+           box[1] >= 0.0f && box[3] <= 0.14f * h &&
+           box[2] - box[0] <= 0.06f * w && box[3] - box[1] <= 0.10f * h;
+}
+
+// Command-legend highlight bars (such as active auto-run) span the right edge
+// and can sit within 12 px of the zoomed minimap without belonging to it.
+static inline bool ui_scale_command_highlight(const float box[4], float w, float h) {
+    return box[0] >= 0.72f * w && box[2] >= 0.96f * w && box[2] <= 1.02f * w &&
+           box[1] >= 0.30f * h && box[3] <= 0.48f * h &&
+           box[3] - box[1] <= 0.08f * h;
+}
+
 // The Story Memo pages, arrows, and controls are all within the lower-right panel.
 static inline bool ui_scale_story_memo_piece(const float box[4], float w, float h) {
     // The left page arrow extends past the card to x=619 on a 1280-wide frame.

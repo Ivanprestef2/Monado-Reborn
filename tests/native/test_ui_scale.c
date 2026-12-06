@@ -435,6 +435,41 @@ int main(void) {
     assert(ui_scale_arts_indicator_anchor(indicator, W, H, &ax, &ay) && ax == W / 2 && ay == H);
     assert(!ui_scale_arts_indicator_anchor(warning_left, W, H, &ax, &ay));
 
+    // Issue #362: stacked right-edge notification plates keep all icons inside
+    // any recorded plate (Quest !, Affinity handshake, Tutorial ?, Reputation emblem/stars).
+    float notice_plates[8][4];
+    unsigned notice_count = 0;
+    const float landmark_plate[4] = {955, 340, 1265, 395};
+    const float quest_plate[4] = {955, 405, 1265, 458};
+    ui_scale_record_plate(landmark_plate, notice_plates, &notice_count, 8);
+    ui_scale_record_plate(landmark_plate, notice_plates, &notice_count, 8); // deduped
+    ui_scale_record_plate(quest_plate, notice_plates, &notice_count, 8);
+    assert(notice_count == 2);
+    const float quest_icon[4] = {965, 420, 995, 450};
+    const float reputation_emblem[4] = {1000, 425, 1030, 455};
+    const float reputation_stars[4] = {1050, 425, 1105, 450};
+    const float below_prompt[4] = {1180, 468, 1212, 492};
+    const float unrelated_icon[4] = {640, 420, 672, 452};
+    assert(ui_scale_in_plates(quest_icon, notice_plates, notice_count));
+    assert(ui_scale_in_plates(reputation_emblem, notice_plates, notice_count));
+    assert(ui_scale_in_plates(reputation_stars, notice_plates, notice_count));
+    assert(!ui_scale_in_plates(unrelated_icon, notice_plates, notice_count));
+    assert(ui_scale_near_plates(below_prompt, notice_plates, notice_count, 16, 16, 48));
+    assert(!ui_scale_near_plates(unrelated_icon, notice_plates, notice_count, 16, 16, 48));
+
+    // Issue #362: auto-run status icon left of the circular minimap and
+    // auto-run highlight bar beside the zoomed-in minimap.
+    const float autorun_icon[4] = {1080, 22, 1110, 60};
+    const float distant_top_icon[4] = {900, 22, 930, 60};
+    assert(ui_scale_minimap_side_icon(autorun_icon, 1102, W, H));
+    assert(!ui_scale_minimap_side_icon(distant_top_icon, 1102, W, H));
+    const float autorun_bar[4] = {955, 282, 1280, 306};
+    const float zoomed_map[4] = {315, 46, 945, 675};
+    const float tall_notice[4] = {936, 340, 1280, 428};
+    assert(ui_scale_command_highlight(autorun_bar, W, H));
+    assert(!ui_scale_command_highlight(zoomed_map, W, H));
+    assert(!ui_scale_command_highlight(tall_notice, W, H));
+
     // the fold: X = gx * sx + ox, scaled by s around (ax, ay); the anchor stays put
     float sx = 1.5f, sy = 1.5f, ox = 0, oy = 0;
     ui_scale_fold(0.5f, 1920, 0, &sx, &sy, &ox, &oy);
