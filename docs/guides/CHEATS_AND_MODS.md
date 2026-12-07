@@ -98,6 +98,8 @@ load normally with an empty slot.
 
 Put each mod in `mods/<name>/romfs/...` (the Ryujinx / yuzu layout). Mods load from top to bottom, so when two mods
 change the same file, the lower one wins. Code mods (exefs, `.pchtxt` / IPS) do not apply to recompiled code.
+The one such patch localization mods need, growing the `GM_MEM_BDAT` pool from 12 MiB to 16 MiB,
+is built in, so leave out their `exefs` folder.
 
 The F1 Mods tab lists the same folders as the launcher's Mods tab, with on/off and Up/Down (`mod_<name>` and
 `mod_order` in `xcde.ini`), plus what each mod changed in this run. The game's files are built into one image at
