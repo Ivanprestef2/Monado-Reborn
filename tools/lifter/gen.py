@@ -87,6 +87,10 @@ def sanitize(sym):
 
 
 class Module:
+    plt_direct = {}
+    plt_native = {}
+    plt_mutex = {}
+
     def __init__(self, name, path, base, simd='asm'):
         self.name = name
         self.nso = Nso(path)
