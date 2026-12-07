@@ -362,3 +362,14 @@ and `audren:u` always downmixed to a 2-channel SDL stream.
 - `runtime/services/hwopus.c` matches localized voice packets against the local subtitle catalog.
 - `runtime/hle/party.c` and `runtime/nvn/vulkan/exec.c` own and render separate subtitle panes.
 - `runtime/ui/menu_vk.cpp`, `runtime/ui/overlay_romfs.h` and `runtime/ui/overlay_skin.h` provide portrait resources and fallback captions.
+
+## T-UI-ANIM-FPS — menu and HUD layout animations above 30 FPS (GitHub #388)
+
+- `runtime/hle/collision_bvh.c` `xcde_ui_node_interpolate`, called by the native layout evaluator
+  `xcde_ui_layout_eval` (`f_7000754b30`) for each visible node after its channel setters and before parent
+  composition, next to T-SPEECH-FPS (no `patches.py` change): the layout clock already advances by fractional
+  authored frames above 30 FPS, but the evaluator steps to the key for `(int)time`. Between the last whole frame
+  before key k+1 and that frame, the local transform, colour multiply and additive colour are blended towards key
+  k+1's sample, replaying only the known index selectors and setters (discrete `node[0x6b]` values stay stepped).
+  30 FPS and integer times are untouched. `XCDE_UI_ANIM_FPS=0` turns it off; `XCDE_UI_ANIM_TRACE=1` logs
+  `[ui-anim]` counts once per second.
