@@ -815,7 +815,10 @@ static void ui(void) {
         if (sidebar) {
             const ImVec2 start = ImGui::GetCursorScreenPos();
             ImGui::SetCursorScreenPos(ImVec2(ImGui::GetWindowPos().x, start.y));
-            const ImVec2 size(avail.x * .32f + start.x - ImGui::GetCursorScreenPos().x,
+            // (size the rail as on a 16:9 canvas: on ultrawide the logical width grows past 1280 and the
+            // tab art, whose height follows its width, would balloon; the body panel takes the extra width)
+            const float rail_basis = avail.x - ImMax(0.f, ImGui::GetIO().DisplaySize.x - 1280.f);
+            const ImVec2 size(rail_basis * .32f + start.x - ImGui::GetCursorScreenPos().x,
                               ImMax(1.f, avail.y - body_reserve));
             ImGui::PushStyleColor(ImGuiCol_NavCursor, 0u);
             ImGui::BeginChild("sections", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
