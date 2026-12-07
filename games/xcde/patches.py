@@ -639,13 +639,8 @@ def _prefix(helper, returns=False):
     return emit
 
 
-def _speech_compose(gen, addr):
-    return ('{ extern void xcde_speech_interpolate(Cpu *c); xcde_speech_interpolate(c); } '
-            'if (c->x[19] == 0) { goto L_7000754fec; }')
-
-
-PATCHES[0x7000754ef8] = Patch(0xb40007b3, _speech_compose, 'T-SPEECH-FPS',
-                              'interpolate the NPC speech opening transform before parent composition')
+# T-SPEECH-FPS: xcde_speech_interpolate_node is now invoked directly inside
+# xcde_ui_layout_eval (PATCHES[0x7000754b30]) before parent composition.
 
 
 def _after(helper):
@@ -1600,6 +1595,116 @@ PATCHES[0x700077d710] = Patch(
     0xd10203ff,
     lambda gen, addr: '{ extern void xcde_anim_eval_quat(Cpu *c); xcde_anim_eval_quat(c); return; }',
     'PERF', 'native cubic quat keyframe eval + normalize (f_700077d710)',
+)
+PATCHES[0x700079b530] = Patch(
+    0xd101c3ff,
+    lambda gen, addr: '{ extern void xcde_inflate_fast(Cpu *c); xcde_inflate_fast(c); return; }',
+    'PERF', 'native zlib inflate_fast (f_700079b530)',
+)
+PATCHES[0x700079ae50] = Patch(
+    0xd3507c08,
+    lambda gen, addr: '{ extern void xcde_adler32(Cpu *c); xcde_adler32(c); return; }',
+    'PERF', 'native zlib adler32 (f_700079ae50)',
+)
+PATCHES[0x700079a7b0] = Patch(
+    0xd10243ff,
+    lambda gen, addr: '{ extern void xcde_inflate_table(Cpu *c); xcde_inflate_table(c); return; }',
+    'PERF', 'native zlib inflate_table (f_700079a7b0)',
+)
+PATCHES[0x7000754b30] = Patch(
+    0xd10203ff,
+    lambda gen, addr: '{ extern void xcde_ui_layout_eval(Cpu *c); xcde_ui_layout_eval(c); return; }',
+    'PERF', 'native UI layout animation evaluator + T-SPEECH-FPS (f_7000754b30)',
+)
+PATCHES[0x700075f000] = Patch(
+    0xd10483ff,
+    lambda gen, addr: '{ extern void xcde_ui_update_panel(Cpu *c); xcde_ui_update_panel(c); return; }',
+    'PERF', 'native UI panel update (f_700075f000)',
+)
+PATCHES[0x700074f580] = Patch(
+    0xf81c0ff7,
+    lambda gen, addr: '{ extern void xcde_ui_eval_cmds(Cpu *c); xcde_ui_eval_cmds(c); return; }',
+    'PERF', 'native UI command stream evaluator (f_700074f580)',
+)
+PATCHES[0x700074e310] = Patch(
+    0x79c02049,
+    lambda gen, addr: '{ extern void xcde_ui_aabb_update(Cpu *c); xcde_ui_aabb_update(c); return; }',
+    'PERF', 'native UI 2D quad AABB update (f_700074e310)',
+)
+PATCHES[0x700074d2c0] = Patch(
+    0xf81d0ff5,
+    lambda gen, addr: '{ extern void xcde_ui_sync_state(Cpu *c); xcde_ui_sync_state(c); return; }',
+    'PERF', 'native UI state sync (f_700074d2c0)',
+)
+PATCHES[0x700074eb10] = Patch(
+    0xa9be4ff4,
+    lambda gen, addr: '{ extern void xcde_ui_sync_anim(Cpu *c); xcde_ui_sync_anim(c); return; }',
+    'PERF', 'native UI anim sync (f_700074eb10)',
+)
+PATCHES[0x700075e480] = Patch(
+    0xf81d0ff5,
+    lambda gen, addr: '{ extern void xcde_ui_pre_update(Cpu *c); xcde_ui_pre_update(c); return; }',
+    'PERF', 'native UI panel pre-update (f_700075e480)',
+)
+PATCHES[0x700075e660] = Patch(
+    0xa9ba6ffc,
+    lambda gen, addr: '{ extern void xcde_ui_update_children(Cpu *c); xcde_ui_update_children(c); return; }',
+    'PERF', 'native UI panel child dispatch (f_700075e660)',
+)
+PATCHES[0x7000757b60] = Patch(
+    0xd10283ff,
+    lambda gen, addr: '{ extern void xcde_ui_update_image(Cpu *c); xcde_ui_update_image(c); return; }',
+    'PERF', 'native UI image/part update (f_7000757b60)',
+)
+PATCHES[0x700074dfe0] = Patch(
+    0xd10283ff,
+    lambda gen, addr: '{ extern void xcde_ui_update_node(Cpu *c); xcde_ui_update_node(c); return; }',
+    'PERF', 'native UI base node update (f_700074dfe0)',
+)
+PATCHES[0x7000758470] = Patch(
+    0xf81e0ff3,
+    lambda gen, addr: '{ extern void xcde_ui_cleanup_swap(Cpu *c); xcde_ui_cleanup_swap(c); return; }',
+    'PERF', 'native UI resource swap/cleanup (f_7000758470)',
+)
+PATCHES[0x700074f640] = Patch(
+    0x3942b408,
+    lambda gen, addr: '{ extern void xcde_ui_get_dt(Cpu *c); xcde_ui_get_dt(c); return; }',
+    'PERF', 'native UI delta-time getter (f_700074f640)',
+)
+PATCHES[0x70007558f0] = Patch(
+    0xd101c3ff,
+    lambda gen, addr: '{ extern void xcde_ui_flush_queue(Cpu *c); xcde_ui_flush_queue(c); return; }',
+    'PERF', 'native UI action queue flush (f_70007558f0)',
+)
+PATCHES[0x700075f780] = Patch(
+    0xf81a0ffb,
+    lambda gen, addr: '{ extern void xcde_ui_prune_children(Cpu *c); xcde_ui_prune_children(c); return; }',
+    'PERF', 'native UI dynamic child prune/promote (f_700075f780)',
+)
+PATCHES[0x70007573c0] = Patch(
+    0xf81d0ff5,
+    lambda gen, addr: '{ extern void xcde_ui_image_pre_update(Cpu *c); xcde_ui_image_pre_update(c); return; }',
+    'PERF', 'native UI image pre-update (f_70007573c0)',
+)
+PATCHES[0x70007576c0] = Patch(
+    0xd10243ff,
+    lambda gen, addr: '{ extern void xcde_ui_build_affine(Cpu *c); xcde_ui_build_affine(c); return; }',
+    'PERF', 'native UI 2D affine builder (f_70007576c0)',
+)
+PATCHES[0x700075f390] = Patch(
+    0x3942b808,
+    lambda gen, addr: '{ extern void xcde_ui_draw_panel(Cpu *c); xcde_ui_draw_panel(c); return; }',
+    'PERF', 'native UI panel draw/submit (f_700075f390)',
+)
+PATCHES[0x700075fc90] = Patch(
+    0xd101c3ff,
+    lambda gen, addr: '{ extern void xcde_ui_render_children(Cpu *c); xcde_ui_render_children(c); return; }',
+    'PERF', 'native UI child render loop (f_700075fc90)',
+)
+PATCHES[0x7000030500] = Patch(
+    0xf9402808,
+    lambda gen, addr: '{ extern void xcde_scene_dispatch_list(Cpu *c); xcde_scene_dispatch_list(c); return; }',
+    'PERF', 'native scene render-pass dispatch list (f_7000030500)',
 )
 
 

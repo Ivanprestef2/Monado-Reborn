@@ -10197,14 +10197,14 @@ static VkDescriptorSet stage_set_ex(Prog *p, VkDescriptorSetLayout layout, uint3
     h1 ^= (h2 >> 29);
     h2 ^= (h1 >> 31);
     static int desc_cache_on = -1;
-    if (desc_cache_on < 0) { const char *ov = getenv("XCDE_DESCRIPTOR_CACHE"); desc_cache_on = !ov || atoi(ov) != 0; }
+    if (__builtin_expect(desc_cache_on < 0, 0)) { const char *ov = getenv("XCDE_DESCRIPTOR_CACHE"); desc_cache_on = !ov || atoi(ov) != 0; }
     bool enabled = desc_cache_on != 0;
     uint32_t seq32 = (uint32_t)vk_pending_seq();
     unsigned slot = (unsigned)(h1 ^ (h1 >> 32)) & (DESC_FAST_SETS - 1);
-    if (enabled) {
+    if (__builtin_expect(enabled, 1)) {
         for (int way = 0; way < 2; way++) {
             DescFastEntry *e = &desc_fast[slot][way];
-            if (e->h1 == h1 && e->h2 == h2 && e->seq == seq32 && e->count == (uint32_t)n && e->handle) {
+            if (__builtin_expect(e->h1 == h1 && e->h2 == h2 && e->seq == seq32 && e->count == (uint32_t)n && e->handle, 1)) {
                 metric_desc_hits++;
                 return e->handle;
             }
@@ -13394,29 +13394,30 @@ static void draw_(CmdRec *r, bool indexed, bool save_thumbnail) {
     {   // [XCDE] debugging: XCDE_SKIP_PROG=<fragment code addr hex>[,...]: drop the draws of those programs
         static uint64_t skip[32];
         static int nskip = -1;
-        if (nskip < 0) {
+        if (__builtin_expect(nskip < 0, 0)) {
             nskip = 0;
             for (const char *p = getenv("XCDE_SKIP_PROG"); p && *p && nskip < 32;) {
                 skip[nskip++] = strtoull(p, (char **)&p, 16);
                 if (*p == ',') p++; else break;
             }
         }
-        for (int i = 0; i < nskip; i++) if (st.program->stages[1].code_addr == skip[i]) return;
+        if (__builtin_expect(nskip != 0, 0))
+            for (int i = 0; i < nskip; i++) if (st.program->stages[1].code_addr == skip[i]) return;
         // XCDE_ONLY_VS=<vs code addr hex>[,...]: in the debug frame, G-buffer draws (4+ colour targets) of other
         // programs are dropped - the pass image shows that geometry alone
         static uint64_t only[16];
         static int nonly = -1;
-        if (nonly < 0) {
+        if (__builtin_expect(nonly < 0, 0)) {
             nonly = 0;
             for (const char *p = getenv("XCDE_ONLY_VS"); p && *p && nonly < 16;) { only[nonly++] = strtoull(p, (char **)&p, 16); if (*p == ',') p++; else break; }
         }
-        if (nonly && g_debug_frame && st.rt.ncolor >= 4) {
+        if (__builtin_expect(nonly && g_debug_frame && st.rt.ncolor >= 4, 0)) {
             bool keep = false;
             for (int i = 0; i < nonly; i++) keep |= st.program->stages[0].code_addr == only[i];
             if (!keep) return;
         }
     }
-    { static int no_ss = -1; if (no_ss < 0) no_ss = getenv("XCDE_NO_SS") != NULL; if (no_ss) ss_forget(); }  // [XCDE] debugging: no dynamic-state caching
+    { static int no_ss = -1; if (__builtin_expect(no_ss < 0, 0)) no_ss = getenv("XCDE_NO_SS") != NULL; if (__builtin_expect(no_ss, 0)) ss_forget(); }  // [XCDE] debugging: no dynamic-state caching
     { uint32_t m = (uint32_t)r->x[0]; g_draw_gs_in = m == 0 ? 1 : (m <= 3 || m == 0xa || m == 0xb) ? 2 : 3; }  // [XCDE] NVN draw mode -> GS input
     static struct {
         NvnProgram *np;
@@ -14947,9 +14948,9 @@ static void draw_(CmdRec *r, bool indexed, bool save_thumbnail) {
     PROF_T0();
     if (__builtin_expect(pr->has_scaled_gather, 0)) hr_decide(pr->fi);  // [XCDE] #96 half-res grid
     else { g_hr.on = g_hr.vs_hit = false; }
-    static struct { Prog *pr; uint64_t gen; VkDescriptorSet set; } lvs_cache[16];
-    static struct { Prog *pr; uint64_t gen; VkDescriptorSet set; float rs0[4]; } lfs_cache[16];
-    uint32_t ds_slot = (uint32_t)(((uintptr_t)pr >> 6) & 15u);
+    static struct { Prog *pr; uint64_t gen; VkDescriptorSet set; } lvs_cache[64];
+    static struct { Prog *pr; uint64_t gen; VkDescriptorSet set; float rs0[4]; } lfs_cache[64];
+    uint32_t ds_slot = (uint32_t)(((uintptr_t)pr >> 6) & 63u);
     VkDescriptorSet vset;
     if (ss_on && lvs_cache[ds_slot].pr == pr && lvs_cache[ds_slot].gen == g_stage_desc_gen[0] &&
         !xfb && !g_hr.on && !pr->vi->uses_gmem_store &&
