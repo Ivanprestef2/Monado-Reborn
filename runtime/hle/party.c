@@ -130,6 +130,49 @@ static bool field_pm_ready(uint64_t pm) {
     return PARTY_GUEST_PTR_OK(arr + ((uint64_t)idx << 3), 8);
 }
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
+
+static inline void heap_scan_range(Found *f, const uint64_t *words, size_t nwords) {
+#if defined(__x86_64__) || defined(_M_X64)
+    const __m128i v70 = _mm_set1_epi32(0x70);
+    size_t j = 0;
+    for (; j + 2 <= nwords; j += 2) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(words + j));
+        int m = _mm_movemask_epi8(_mm_cmpeq_epi32(v, v70)) & 0xcccc;
+        if (__builtin_expect(m == 0, 1)) continue;
+        if (m & 0x00cc) {
+            uint64_t w0 = words[j];
+            if ((w0 >> 32) == 0x70ull) {
+                for (int k = 0; k < K_N; k++)
+                    if (w0 == k_vtables[k] && f->n[k] < SET_MAX) f->obj[k][f->n[k]++] = (uint64_t)(uintptr_t)&words[j];
+            }
+        }
+        if (m & 0xcc00) {
+            uint64_t w1 = words[j + 1];
+            if ((w1 >> 32) == 0x70ull) {
+                for (int k = 0; k < K_N; k++)
+                    if (w1 == k_vtables[k] && f->n[k] < SET_MAX) f->obj[k][f->n[k]++] = (uint64_t)(uintptr_t)&words[j + 1];
+            }
+        }
+    }
+    for (; j < nwords; j++) {
+        uint64_t v = words[j];
+        if ((v >> 32) != 0x70ull) continue;
+        for (int k = 0; k < K_N; k++)
+            if (v == k_vtables[k] && f->n[k] < SET_MAX) f->obj[k][f->n[k]++] = (uint64_t)(uintptr_t)&words[j];
+    }
+#else
+    for (size_t j = 0; j < nwords; j++) {
+        uint64_t v = words[j];
+        if ((v >> 32) != 0x70ull) continue;
+        for (int k = 0; k < K_N; k++)
+            if (v == k_vtables[k] && f->n[k] < SET_MAX) f->obj[k][f->n[k]++] = (uint64_t)(uintptr_t)&words[j];
+    }
+#endif
+}
+
 static void heap_scan(Found *f) {
     memset(f, 0, sizeof *f);
 #ifdef _WIN32
@@ -138,12 +181,7 @@ static void heap_scan(Found *f) {
         if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || !mi.RegionSize) break;
         uint64_t base = (uint64_t)(uintptr_t)mi.BaseAddress, end = base + mi.RegionSize;
         if (mi.State == MEM_COMMIT && (mi.Protect & 0xFF) == PAGE_READWRITE)
-            for (const volatile uint64_t *p = (const volatile uint64_t *)(uintptr_t)base; (uint64_t)(uintptr_t)(p + 1) <= end; p++) {
-                uint64_t v = *p;
-                if ((v >> 32) != 0x70) continue;  // (every vtable is in the game's image at 0x70_0000_0000)
-                for (int k = 0; k < K_N; k++)
-                    if (v == k_vtables[k] && f->n[k] < SET_MAX) f->obj[k][f->n[k]++] = (uint64_t)(uintptr_t)p;
-            }
+            heap_scan_range(f, (const uint64_t *)(uintptr_t)base, (size_t)((end - base) / sizeof(uint64_t)));
         a = end;
     }
 #else
@@ -153,13 +191,7 @@ static void heap_scan(Found *f) {
     if (!resident) return;
     if (!mincore((void *)(uintptr_t)HEAP_BASE, HEAP_MAX, resident)) {
         for (size_t i = 0; i < count; i++) if (resident[i] & 1) {
-            const volatile uint64_t *words = (const volatile uint64_t *)(uintptr_t)(HEAP_BASE + i * page);
-            for (size_t j = 0; j < page / sizeof *words; j++) {
-                uint64_t v = words[j];
-                if ((v >> 32) != 0x70) continue;
-                for (int k = 0; k < K_N; k++)
-                    if (v == k_vtables[k] && f->n[k] < SET_MAX) f->obj[k][f->n[k]++] = (uint64_t)(uintptr_t)&words[j];
-            }
+            heap_scan_range(f, (const uint64_t *)(uintptr_t)(HEAP_BASE + i * page), page / sizeof(uint64_t));
         }
     }
     free(resident);
