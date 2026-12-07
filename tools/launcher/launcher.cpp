@@ -189,17 +189,21 @@ static const char *const k_mouse_ini[8] = {"", "Mouse Left", "Mouse Middle", "Mo
 static const char *const k_mouse_ui[8] = {"", "Ratón izq.", "Ratón central", "Ratón der.", "Ratón lateral 1", "Ratón lateral 2",
                                           "Rueda arriba", "Rueda abajo"};
 // controller buttons by position (runtime/hle/bindings.c k_pad_ini; 26/27 = the analog triggers)
-enum { PADB_LT = 26, PADB_RT, PADB_COUNT };
+// [XCDE] GitHub #387: 28..31 a face button by the letter printed on it (input_bind.h PADB_LABEL_*, resolved in the game)
+enum { PADB_LT = 26, PADB_RT, PADB_LABEL_A, PADB_COUNT = PADB_LABEL_A + 4 };
+static_assert(PADB_COUNT == XCDE_PAD_HOSTS, "key_names.h pad names cover every host button");
 static const char *const k_pad_ini[PADB_COUNT] = {
     "south", "east", "west", "north", "back", "guide", "start", "lstick", "rstick", "lshoulder", "rshoulder",
     "dpad_up", "dpad_down", "dpad_left", "dpad_right", "misc1", "rpaddle1", "lpaddle1", "rpaddle2", "lpaddle2",
-    "touchpad", "misc2", "misc3", "misc4", "misc5", "misc6", "ltrigger", "rtrigger"};
+    "touchpad", "misc2", "misc3", "misc4", "misc5", "misc6", "ltrigger", "rtrigger",
+    "label_a", "label_b", "label_x", "label_y"};
 static const char *const k_pad_label[PADB_COUNT] = {
     "Abajo (Xbox A / PS Cruz / Switch B)", "Derecha (Xbox B / PS Círculo / Switch A)", "Izquierda (Xbox X / PS Cuadrado / Switch Y)",
     "Arriba (Xbox Y / PS Triángulo / Switch X)", "Back / View / Share", "Guide / Home", "Start / Menu / Options",
     "Pulsar stick izq.", "Pulsar stick der.", "LB / L1 / L", "RB / R1 / R", "Cruceta arriba", "Cruceta abajo",
     "Cruceta izquierda", "Cruceta derecha", "Misc 1", "Paleta der. 1", "Paleta izq. 1", "Paleta der. 2", "Paleta izq. 2",
-    "Touchpad", "Misc 2", "Misc 3", "Misc 4", "Misc 5", "Misc 6", "LT / L2 / ZL", "RT / R2 / ZR"};
+    "Touchpad", "Misc 2", "Misc 3", "Misc 4", "Misc 5", "Misc 6", "LT / L2 / ZL", "RT / R2 / ZR",
+    "El marcado A (o Cruz)", "El marcado B (o Círculo)", "El marcado X (o Cuadrado)", "El marcado Y (o Triángulo)"};
 static const int k_def_pad[NPAD] = {1, 0, 3, 2, 7, 8, 9, 10, PADB_LT, PADB_RT, 6, 4, 13, 11, 14, 12};
 // (runtime/hle/bindings.c DEF_KEY / DEF_KEY2: keyboard + mouse as an MMO)
 static const int k_def_key[NACT] = {
@@ -476,6 +480,18 @@ static const char *const k_en[][2] = {
     {"Haz clic en una asignación y pulsa la tecla, botón del ratón o del mando nuevo. Si ya estaba en uso, se intercambian.",
      "Click a binding and press the new key, mouse button or controller button. If it was in use, they swap."},
     {"Restaurar teclado", "Reset keyboard"}, {"Restaurar mando", "Reset controller"},
+    {"Botones frontales", "Face buttons"}, {"Por posición (Switch)", "By position (Switch)"},
+    {"Por la letra del mando", "By the letters on the pad"},
+    {"El marcado A (o Cruz)", "The one marked A (or Cross)"}, {"El marcado B (o Círculo)", "The one marked B (or Circle)"},
+    {"El marcado X (o Cuadrado)", "The one marked X (or Square)"},
+    {"El marcado Y (o Triángulo)", "The one marked Y (or Triangle)"},
+    {"Por posición: A es el botón de la derecha y B el de abajo, como en un mando de Switch, sea cual sea su letra.\n"
+     "Por la letra: A es el botón marcado A (o Cruz). Elígelo si A y B (y X e Y) parecen intercambiados,\n"
+     "por ejemplo con un mando 8BitDo o GuliKit en modo XInput.",
+     "By position: A is the right face button and B the bottom one, as on a Switch controller, whatever is printed on them.\n"
+     "By the letters: A is the button marked A (or Cross). Pick it if A and B (and X and Y) feel swapped,\n"
+     "for example on an 8BitDo or GuliKit controller in XInput mode."},
+    {"Personalizado", "Custom"},
     {"   Mando conectado: %s", "   Controller connected: %s"}, {"   (ningún mando detectado)", "   (no controller detected)"},
     {"Cambiar de personaje como en Xenoblade 3 (mantén L2 y pulsa L1 / R1: el de arriba / abajo; F2)",
      "Switch characters like in Xenoblade 3 (hold L2 and press L1 / R1: the one above / below; F2)"},
@@ -804,6 +820,7 @@ static void load() {
     if (!f) return;
     int layout = 1;  // (bind_layout: an older file's keyboard lines are the old layout - the new defaults replace them)
     bool joined[NACT] = {};  // (inputs set by a bind_keys_ line)
+    bool pad_joined[NPAD] = {};  // [XCDE] GitHub #387: (buttons set by a bind_pads_ line: it wins, as in bindings.c)
     char line[1200];
     while (fgets(line, sizeof line, f)) {
         char *eq = strchr(line, '=');
@@ -921,7 +938,10 @@ static void load() {
         else if (!strncmp(k, "mod_", 4)) g_mods.push_back(Mod{k + 4, atoi(v) != 0, false});
         else if (!strncmp(k, "bind_pad_", 9) && (i = find(k_ini, NPAD, k + 9)) >= 0) {
             int h = find(k_pad_ini, PADB_COUNT, v);
-            if (h >= 0) g.pad[i] = h;
+            if (h >= 0 && !pad_joined[i]) g.pad[i] = h;
+        } else if (!strncmp(k, "bind_pads_", 10) && (i = find(k_ini, NPAD, k + 10)) >= 0) {
+            int h = xcde_pad_from_name(v, k_pad_ini);  // (RecompLauncher's controller list: key_names.h)
+            if (h >= 0) g.pad[i] = h, pad_joined[i] = true;
         } else if (!strncmp(k, "bind_key_", 9) && (i = find(k_ini, NACT, k + 9)) >= 0) {
             if (!joined[i]) g.key[i] = key_from_ini(v);
         } else if (!strncmp(k, "bind_key2_", 10) && (i = find(k_ini, NACT, k + 10)) >= 0) {
@@ -1028,6 +1048,7 @@ static bool save() {
     fprintf(f, "button_icons = %s\nmod_%s = %d\nmod_%s = %d\nmod_icons_keyboard = %d\n", k_icon_ini[g.icons], k_icon_mod[0], ic == 2,
             k_icon_mod[1], ic == 3, ic == 4);
     for (int i = 0; i < NPAD; i++) fprintf(f, "bind_pad_%s = %s\n", k_ini[i], k_pad_ini[g.pad[i]]);
+    for (int i = 0; i < NPAD; i++) fprintf(f, "bind_pads_%s = %s\n", k_ini[i], xcde_pad_name(g.pad[i], k_pad_ini));
     fprintf(f, "bind_layout = 2\n");
     for (int i = 0; i < NACT; i++) {
         fprintf(f, "bind_key_%s = %s\n", k_ini[i], key_ini_name(g.key[i]));
@@ -2751,6 +2772,20 @@ static void tab_controls() {
     if (ImGui::Button(T("Restaurar teclado"))) for (int i = 0; i < NACT; i++) g.key[i] = k_def_key[i], g.key2[i] = k_def_key2[i];
     ImGui::SameLine();
     if (ImGui::Button(T("Restaurar mando"))) for (int i = 0; i < NPAD; i++) g.pad[i] = k_def_pad[i];
+    ImGui::SameLine();
+    {   // [XCDE] GitHub #387: A / B / X / Y in one go (key_names.h xcde_pad_face_layouts; also in the F1 menu)
+        int layout = -1;
+        for (int l = 0; l < 2 && layout < 0; l++)
+            if (std::equal(g.pad, g.pad + 4, xcde_pad_face_layouts[l])) layout = l;
+        static const char *fl_ui[] = {"Por posición (Switch)", "Por la letra del mando", "Personalizado"};
+        int shown = layout < 0 ? 2 : layout;
+        ImGui::SetNextItemWidth(200 * g_scale);
+        if (monado_combo(T("Botones frontales"), &shown, TL(fl_ui, 3).p, layout < 0 ? 3 : 2) && shown < 2)
+            for (int i = 0; i < 4; i++) g.pad[i] = xcde_pad_face_layouts[shown][i];
+        ImGui::SetItemTooltip("%s", T("Por posición: A es el botón de la derecha y B el de abajo, como en un mando de Switch, sea cual sea su letra.\n"
+                                      "Por la letra: A es el botón marcado A (o Cruz). Elígelo si A y B (y X e Y) parecen intercambiados,\n"
+                                      "por ejemplo con un mando 8BitDo o GuliKit en modo XInput."));
+    }
     ImGui::SameLine();
     static uint64_t pad_at; static std::string pad_name;
     if (!pad_at || SDL_GetTicks()-pad_at>500) {

@@ -597,6 +597,55 @@ static void hotkey_combo(const char *label, int *scancode, int fallback, bool al
     }
 }
 
+// [XCDE] GitHub #387: remapping in the Controls tab. Each row: the Switch input on the left, its controller button or
+// its two keys on the right; clicking one waits for the next press (runtime/hle/bindings.c capture: device.c hands it
+// the press before this menu sees it; Escape cancels, a button already in use swaps, Delete clears a key).
+static const char *const k_bind_names[BIND_KEY_COUNT][2] = {
+    {"A (acción, usar arte, aceptar)", "A (talk, use, confirm)"}, {"B (saltar, atrás)", "B (jump, back)"},
+    {"X (menú principal)", "X (main menu)"}, {"Y (mapa)", "Y (map)"}, {"Pulsar stick izq.", "Left stick press"},
+    {"Pulsar stick der. (centrar cámara)", "Right stick press (camera reset)"}, {"L (objetivo anterior)", "L (previous target)"},
+    {"R (objetivo siguiente)", "R (next target)"}, {"ZL (cámara)", "ZL (camera)"}, {"ZR (comandos de combate)", "ZR (battle commands)"},
+    {"+ (menú del sistema)", "Plus (system menu)"}, {"- (Minus)", "Minus"}, {"Cruceta izquierda", "D-pad left"},
+    {"Cruceta arriba", "D-pad up"}, {"Cruceta derecha", "D-pad right"}, {"Cruceta abajo", "D-pad down"},
+    {"Avanzar", "Move forward"}, {"Retroceder", "Move back"}, {"Izquierda", "Move left"}, {"Derecha", "Move right"},
+    {"Cámara arriba", "Camera up"}, {"Cámara abajo", "Camera down"}, {"Cámara izquierda", "Camera left"},
+    {"Cámara derecha", "Camera right"}, {"Arte 1", "Art 1"}, {"Arte 2", "Art 2"}, {"Arte 3", "Art 3"}, {"Arte 4", "Art 4"},
+    {"Arte 5", "Art 5"}, {"Arte 6", "Art 6"}, {"Arte 7", "Art 7"}, {"Arte 8", "Art 8"}, {"Arte de talento", "Talent art"},
+    {"Personaje de arriba", "Party member above"}, {"Personaje de abajo", "Party member below"},
+};
+static void bind_row(int slot, bool pad, bool en) {
+    int cap_dev = -1, cap_slot = -1, ms_left = 0;
+    bind_capture_active(&cap_dev, &cap_slot, &ms_left);
+    const char *label = k_bind_names[slot][en];
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float field_width = available * .53f;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(0, ImMax(spacing, available - field_width - ImGui::GetItemRectSize().x));
+    ImGui::PushID(slot);
+    const int devs[2] = {pad ? BIND_DEV_PAD : BIND_DEV_KEY, BIND_DEV_KEY2};
+    const int n = pad ? 1 : 2;
+    const float w = n == 1 ? field_width : (field_width - spacing) * .5f;
+    for (int c = 0; c < n; c++) {
+        const int dev = devs[c];
+        char text[96];
+        if (cap_dev == dev && cap_slot == slot) {
+            snprintf(text, sizeof text, en ? "Press... (%d s)" : "Pulsa... (%d s)", ms_left / 1000 + 1);
+        } else if (pad) {
+            snprintf(text, sizeof text, "%s", bind_pad_label(g_bind_pad[slot], bind_label_family()));
+        } else {
+            const int sc = dev == BIND_DEV_KEY2 ? g_bind_key2[slot] : g_bind_key[slot];
+            snprintf(text, sizeof text, "%s", sc ? bind_key_label(sc) : en ? "(none)" : "(ninguna)");
+        }
+        char id[112];
+        snprintf(id, sizeof id, "%s###bind%d", text, dev);  // (### : the id stays while the text changes)
+        if (c) ImGui::SameLine();
+        if (overlay_button(id, ImVec2(w, 0))) bind_capture_begin(dev, slot);
+    }
+    ImGui::PopID();
+}
+
 static void performance_overlay_controls(Settings *settings, bool en) {
     const char *modes_en[] = {"Off", "Simple", "Detailed"}, *modes_es[] = {"Desactivado", "Simple", "Detallado"};
     overlay_preview_zone = true;  // (the overlay shows over the faded menu while these are adjusted)
@@ -1228,8 +1277,8 @@ static void ui(void) {
         if (show_section(3)) {
             const bool en = g_settings.ui_lang != 0;
             ImGui::TextWrapped("%s", en
-                ? "Full button/key remapping is in the launcher's Controls tab. The options below apply live."
-                : "La asignación completa de teclas y botones está en la pestaña Controles del launcher. Las opciones de abajo se aplican al instante.");
+                ? "Everything here applies live. Remap: select a button or key below, then press the new one (a button already in use swaps)."
+                : "Todo se aplica al instante. Para reasignar, elige un botón o tecla de abajo y pulsa el nuevo (si ya estaba en uso, se intercambian).");
             ImGui::SeparatorText(en ? "Gamepad & Camera" : "Mando y cámara");
             {
                 const char *pr_en[] = {"Auto (dynamic)", "Switch", "Xbox", "PlayStation", "Keyboard"};
@@ -1270,6 +1319,29 @@ static void ui(void) {
             hotkey_combo(en ? "Screenshot key" : "Tecla de captura de pantalla", &g_settings.hotkey_screenshot, XCDE_KEY_F12, true, en);
             hotkey_combo(en ? "HUD Scaling menu key" : "Tecla del menú de escala del HUD", &g_settings.hotkey_hud_config, XCDE_KEY_F3, true, en);
             hotkey_combo(en ? "Hide HUD" : "Ocultar HUD", &g_settings.hotkey_hud, XCDE_KEY_F4, true, en);
+            ImGui::SeparatorText(en ? "Controller buttons" : "Botones del mando");
+            {   // [XCDE] GitHub #387
+                const int layout = bind_pad_face_layout();
+                int shown = layout < 0 ? 2 : layout;
+                const char *fl_en[] = {"By position (Switch)", "By the letters on the pad", "Custom"};
+                const char *fl_es[] = {"Por posición (Switch)", "Por la letra del mando", "Personalizado"};
+                if (overlay_choices(en ? "Face buttons" : "Botones frontales", &shown, en ? fl_en : fl_es, layout < 0 ? 3 : 2) && shown < 2)
+                    bind_pad_set_face_layout(shown);
+                ImGui::SetItemTooltip("%s", en
+                    ? "By position: A is the right face button and B the bottom one, as on a Switch controller, whatever is printed on them.\n"
+                      "By the letters: A is the button marked A (or Cross). Pick it if A and B (and X and Y) feel swapped,\n"
+                      "for example on an 8BitDo or GuliKit controller in XInput mode."
+                    : "Por posición: A es el botón de la derecha y B el de abajo, como en un mando de Switch, sea cual sea su letra.\n"
+                      "Por la letra: A es el botón marcado A (o Cruz). Elígelo si A y B (y X e Y) parecen intercambiados,\n"
+                      "por ejemplo con un mando 8BitDo o GuliKit en modo XInput.");
+            }
+            for (int i = 0; i < BIND_PAD_COUNT; i++) bind_row(i, true, en);
+            if (overlay_button(en ? "Reset controller buttons" : "Restaurar botones del mando")) bind_reset(BIND_DEV_PAD);
+            ImGui::SeparatorText(en ? "Keyboard & mouse" : "Teclado y ratón");
+            ImGui::TextDisabled("%s", en ? "Two keys or mouse buttons per input. Escape cancels, Delete clears the key."
+                                         : "Dos teclas o botones del ratón por acción. Escape cancela, Supr borra la tecla.");
+            for (int i = 0; i < BIND_KEY_COUNT; i++) bind_row(i, false, en);
+            if (overlay_button(en ? "Reset keyboard" : "Restaurar teclado")) bind_reset(BIND_DEV_KEY);
             if (!skinned) ImGui::EndTabItem();
         }
         if (show_section(4)) {
@@ -1492,8 +1564,13 @@ static void ui(void) {
     ImGui::EndChild();
     if (skinned) ImGui::PopStyleColor();
     if (g_settings.quality_preset==quality_before.quality_preset && !xcde_quality_equal(xcde_quality_current(&quality_before),xcde_quality_current(&g_settings))) { g_settings.quality_preset=QUALITY_CUSTOM; saved_note=false; dirty=true; }
+    static int bind_serial_seen = -1;  // [XCDE] GitHub #387: a binding changed (the capture runs on the event thread)
+    int bind_serial = 0;
+    const int bind_kind = bind_last_result(nullptr, nullptr, nullptr, &bind_serial);
+    const bool bind_changed = bind_serial_seen >= 0 && bind_serial != bind_serial_seen && bind_kind != 3 && bind_kind != 4;
+    bind_serial_seen = bind_serial;
     if (memcmp(&opening,&g_settings,sizeof g_settings)!=0 || open_party!=g_party_switch || open_w!=g_window_w ||
-        open_h!=g_window_h || open_ml!=g_mouse_look || open_ms!=g_mouse_sens || open_mi!=g_mouse_invert) {
+        open_h!=g_window_h || open_ml!=g_mouse_look || open_ms!=g_mouse_sens || open_mi!=g_mouse_invert || bind_changed) {
         saved_note = false;
         dirty = true;
     }

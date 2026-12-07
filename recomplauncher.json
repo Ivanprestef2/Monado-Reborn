@@ -934,9 +934,63 @@
       "defaults": { "mouse_invert": "0" }
     },
     {
+      "id": "face_buttons", "label": "Controller face buttons",
+      "group": "Controls",
+      "help": "By position puts A on the right and B at the bottom, as on a Switch controller. Pick By the letters if A and B (and X and Y) feel swapped, as on an 8BitDo or GuliKit pad in XInput mode.",
+      "choices": [
+        { "label": "By position (Switch)", "set": { "bind_pads_a": "east", "bind_pads_b": "south", "bind_pads_x": "north", "bind_pads_y": "west" } },
+        { "label": "By the letters on the pad", "set": { "bind_pads_a": "A", "bind_pads_b": "B", "bind_pads_x": "X", "bind_pads_y": "Y" } }
+      ],
+      "defaults": { "bind_pads_a": "east", "bind_pads_b": "south", "bind_pads_x": "north", "bind_pads_y": "west" }
+    },
+    {
+      "id": "pad", "label": "Controller",
+      "group": "Controls",
+      "help": "One controller button per action. east, south, north and west are the face buttons by position. Also in the game's F1 menu.",
+      "bindings": {
+        "max": 1,
+        "actions": [
+          { "label": "A (talk, use)", "key": "bind_pads_a", "pad": true },
+          { "label": "B (jump, back)", "key": "bind_pads_b", "pad": true },
+          { "label": "X (menu)", "key": "bind_pads_x", "pad": true },
+          { "label": "Y (map)", "key": "bind_pads_y", "pad": true },
+          { "label": "Left stick press", "key": "bind_pads_lstick", "pad": true },
+          { "label": "Right stick press (camera reset)", "key": "bind_pads_rstick", "pad": true },
+          { "label": "L (targets)", "key": "bind_pads_l", "pad": true },
+          { "label": "R (targets)", "key": "bind_pads_r", "pad": true },
+          { "label": "ZL", "key": "bind_pads_zl", "pad": true },
+          { "label": "ZR", "key": "bind_pads_zr", "pad": true },
+          { "label": "Plus", "key": "bind_pads_plus", "pad": true },
+          { "label": "Minus", "key": "bind_pads_minus", "pad": true },
+          { "label": "D-pad left", "key": "bind_pads_left", "pad": true },
+          { "label": "D-pad up", "key": "bind_pads_up", "pad": true },
+          { "label": "D-pad right", "key": "bind_pads_right", "pad": true },
+          { "label": "D-pad down", "key": "bind_pads_down", "pad": true }
+        ]
+      },
+      "defaults": {
+        "bind_pads_a": "east",
+        "bind_pads_b": "south",
+        "bind_pads_x": "north",
+        "bind_pads_y": "west",
+        "bind_pads_lstick": "LS",
+        "bind_pads_rstick": "RS",
+        "bind_pads_l": "LB",
+        "bind_pads_r": "RB",
+        "bind_pads_zl": "LT",
+        "bind_pads_zr": "RT",
+        "bind_pads_plus": "Start",
+        "bind_pads_minus": "Back",
+        "bind_pads_left": "D-Pad Left",
+        "bind_pads_up": "D-Pad Up",
+        "bind_pads_right": "D-Pad Right",
+        "bind_pads_down": "D-Pad Down"
+      }
+    },
+    {
       "id": "keys", "label": "Keyboard & mouse",
       "group": "Controls",
-      "help": "Up to two keys or mouse buttons per action. The controller buttons are set in the game's F1 menu.",
+      "help": "Up to two keys or mouse buttons per action. Also in the game's F1 menu.",
       "bindings": {
         "separator": "|",
         "max": 2,

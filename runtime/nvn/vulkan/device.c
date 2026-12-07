@@ -2446,6 +2446,16 @@ int ui_run(void) {
             extern bool input_user_blocked(const SDL_Event *e);
             if (input_user_blocked(&e)) continue;  // scripted test runs: the real keyboard / mouse / pads do nothing (as metal.m)
             input_cursor_event(&e);  // cursor switching also applies while the F1 menu consumes input
+            {   // [XCDE] GitHub #387: the F1 Controls tab's "click a binding, then press" takes the next press first;
+                // a capture still waiting when the menu closes is dropped, so it can't eat a press in the game
+                extern bool bind_capture_event(const SDL_Event *e);
+                extern void bind_capture_cancel(void);
+                static bool menu_was_open;
+                const bool menu_open = menu_is_open();
+                if (menu_was_open && !menu_open) bind_capture_cancel();
+                menu_was_open = menu_open;
+                if (menu_open && bind_capture_event(&e)) continue;
+            }
             if (menu_handle_event(&e)) continue;
             input_handle_event(&e);
         }
