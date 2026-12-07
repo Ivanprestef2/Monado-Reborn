@@ -1768,3 +1768,17 @@ PATCHES[0x7000536240] = Patch(0xb9052e7f, _hook_then_original('xcde_dpad_field_c
                               'f_7000535f90 cleanup: disarm uncomitted Change Time redirect')
 PATCHES[0x7000334940] = Patch(0xa9bd57f6, _dpad_redirect_main_menu, 'GH-375',
                               'f_7000334940 entry: redirect committed Change Time shortcut directly to f_70003c1610')
+
+
+# GH-391: the GM_MEM_BDAT pool (f_700014dc60) is a fixed 12 MiB carved from the
+# large game pool. Localized BDAT mods for 2.0.0 overflow it and the game asserts
+# `pBdat != 0L` after the first battle. Their exefs IPS patch grows it to 16 MiB;
+# exefs patches can't apply to recompiled code, so do the same here for everyone.
+def _bdat_pool_size(gen, addr):
+    if gen.lift(addr).kind != 'op':
+        raise ValueError('GM_MEM_BDAT size hook requires its plain mov')
+    return 'c->x[1] = 0x1000000u;'
+
+
+PATCHES[0x700014de28] = LocalOpPatch(0x320a07e1, _bdat_pool_size, 'GH-391',
+                                     'GM_MEM_BDAT pool size 12 MiB -> 16 MiB (localization mods)')
