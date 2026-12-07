@@ -1193,6 +1193,80 @@
       "defaults": { "cheat_party_affinity": "0", "cheat_party_affinity_percent": "100" }
     },
     {
+      "id": "cheat_affinity_coins", "label": "Affinity Coins gained",
+      "group": "Cheats",
+      "help": "Multiplies the Affinity Coins from level-ups and story rewards. The 999 cap still applies. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_affinity_coins": "0" } },
+        { "label": "2x", "set": { "cheat_affinity_coins": "1", "cheat_affinity_coins_percent": "200" } },
+        { "label": "5x", "set": { "cheat_affinity_coins": "1", "cheat_affinity_coins_percent": "500" } },
+        { "label": "10x", "set": { "cheat_affinity_coins": "1", "cheat_affinity_coins_percent": "1000" } }
+      ],
+      "defaults": { "cheat_affinity_coins": "0", "cheat_affinity_coins_percent": "100" }
+    },
+    {
+      "id": "cheat_arts_coins", "label": "Arts Coins gained (Future Connected)",
+      "group": "Cheats",
+      "help": "Multiplies the Arts Coins earned in Future Connected. The 99 cap still applies. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_arts_coins": "0" } },
+        { "label": "2x", "set": { "cheat_arts_coins": "1", "cheat_arts_coins_percent": "200" } },
+        { "label": "5x", "set": { "cheat_arts_coins": "1", "cheat_arts_coins_percent": "500" } },
+        { "label": "10x", "set": { "cheat_arts_coins": "1", "cheat_arts_coins_percent": "1000" } }
+      ],
+      "defaults": { "cheat_arts_coins": "0", "cheat_arts_coins_percent": "100" }
+    },
+    {
+      "id": "cheat_collectibles", "label": "Collectibles per pickup",
+      "group": "Cheats",
+      "help": "Items received from each collection point (the blue orbs). Stacks still stop at 99. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_collectibles": "0" } },
+        { "label": "2x", "set": { "cheat_collectibles": "1", "cheat_collectibles_percent": "200" } },
+        { "label": "3x", "set": { "cheat_collectibles": "1", "cheat_collectibles_percent": "300" } },
+        { "label": "5x", "set": { "cheat_collectibles": "1", "cheat_collectibles_percent": "500" } },
+        { "label": "10x", "set": { "cheat_collectibles": "1", "cheat_collectibles_percent": "1000" } }
+      ],
+      "defaults": { "cheat_collectibles": "0", "cheat_collectibles_percent": "100" }
+    },
+    {
+      "id": "cheat_materials", "label": "Enemy chest materials",
+      "group": "Cheats",
+      "help": "Materials from each enemy chest material roll. Drop chances are unchanged; stacks still stop at 99. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_materials": "0" } },
+        { "label": "2x", "set": { "cheat_materials": "1", "cheat_materials_percent": "200" } },
+        { "label": "3x", "set": { "cheat_materials": "1", "cheat_materials_percent": "300" } },
+        { "label": "5x", "set": { "cheat_materials": "1", "cheat_materials_percent": "500" } },
+        { "label": "10x", "set": { "cheat_materials": "1", "cheat_materials_percent": "1000" } }
+      ],
+      "defaults": { "cheat_materials": "0", "cheat_materials_percent": "100" }
+    },
+    {
+      "id": "cheat_collect_range", "label": "Collectible pickup range",
+      "group": "Cheats",
+      "help": "Multiplies the distance from which a collection point is picked up. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_collect_range": "0" } },
+        { "label": "2x", "set": { "cheat_collect_range": "1", "cheat_collect_range_percent": "200" } },
+        { "label": "3x", "set": { "cheat_collect_range": "1", "cheat_collect_range_percent": "300" } },
+        { "label": "5x", "set": { "cheat_collect_range": "1", "cheat_collect_range_percent": "500" } },
+        { "label": "10x", "set": { "cheat_collect_range": "1", "cheat_collect_range_percent": "1000" } }
+      ],
+      "defaults": { "cheat_collect_range": "0", "cheat_collect_range_percent": "100" }
+    },
+    {
+      "id": "cheat_chest_tier", "label": "Enemy chests",
+      "group": "Cheats",
+      "help": "Makes every chest a defeated enemy drops silver or gold. Enemies that drop no chest still drop none. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Game's roll", "set": { "cheat_chest_tier": "0" } },
+        { "label": "Always silver", "set": { "cheat_chest_tier": "1" } },
+        { "label": "Always gold", "set": { "cheat_chest_tier": "2" } }
+      ],
+      "defaults": { "cheat_chest_tier": "0" }
+    },
+    {
       "id": "cheat_no_fall_damage", "label": "No fall damage",
       "group": "Cheats",
       "help": "Falls from any height do no damage. Achievements earned with it on count as Casual.",

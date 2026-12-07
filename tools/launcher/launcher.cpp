@@ -797,7 +797,8 @@ static void load() {
     g.cheats.cheat_damage_dealt_percent = g.cheats.cheat_damage_received_percent = g.cheats.cheat_exp_percent =
         g.cheats.cheat_ap_percent = g.cheats.cheat_sp_percent = g.cheats.cheat_gold_percent =
         g.cheats.cheat_enemy_health_percent = g.cheats.cheat_quest_material_drops_percent =
-        g.cheats.cheat_party_affinity_percent = 100;
+        g.cheats.cheat_party_affinity_percent = g.cheats.cheat_collectibles_percent = g.cheats.cheat_materials_percent =
+        g.cheats.cheat_collect_range_percent = g.cheats.cheat_affinity_coins_percent = g.cheats.cheat_arts_coins_percent = 100;
     for (int i = 0; i < NPAD; i++) g.pad[i] = k_def_pad[i];
     for (int i = 0; i < NACT; i++) g.key[i] = k_def_key[i], g.key2[i] = k_def_key2[i];
     FILE *f = xcde_utf8_fopen(path("xcde.ini").c_str(), "r");
@@ -865,6 +866,7 @@ static void load() {
 #undef LOAD_CHEAT
         else if (!strcmp(k, "cheat_no_fall_damage")) g.cheats.cheat_no_fall_damage = xcde_cheat_enabled(v);
         else if (!strcmp(k, "cheat_high_jump")) g.cheats.cheat_high_jump = xcde_cheat_enabled(v);  // [XCDE] T276
+        else if (!strcmp(k, "cheat_chest_tier")) g.cheats.cheat_chest_tier = xcde_cheat_chest_tier(v);  // [XCDE] GH-392
         else if (!strcmp(k, "camera_follow_jump")) g.cheats.camera_follow_jump = xcde_cheat_enabled(v);  // [XCDE] T276: camera follows jumps
         else if (!strcmp(k, "auto_loot_enemy_drops")) g.cheats.auto_loot_enemy_drops = xcde_cheat_enabled(v);  // [XCDE] GH-368
         else if (!strcmp(k, "suppress_loot_notifications")) g.cheats.suppress_loot_notifications = xcde_cheat_enabled(v);  // [XCDE] GH-368
@@ -1000,6 +1002,7 @@ static bool save() {
 #undef SAVE_CHEAT
     fprintf(f, "cheat_no_fall_damage = %d\n", g.cheats.cheat_no_fall_damage);
     fprintf(f, "cheat_high_jump = %d\n", g.cheats.cheat_high_jump);  // [XCDE] T276: jump height x8
+    fprintf(f, "cheat_chest_tier = %d\n", g.cheats.cheat_chest_tier);  // [XCDE] GH-392
     fprintf(f, "camera_follow_jump = %d\n", g.cheats.camera_follow_jump);  // [XCDE] T276: camera follows jumps
     fprintf(f, "auto_loot_enemy_drops = %d\n", g.cheats.auto_loot_enemy_drops);  // [XCDE] GH-368
     fprintf(f, "suppress_loot_notifications = %d\n", g.cheats.suppress_loot_notifications);  // [XCDE] GH-368

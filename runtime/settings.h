@@ -142,6 +142,12 @@ typedef struct {
     bool cheat_quest_material_drops;
     int cheat_quest_material_drops_percent;  // 100..2000, increase only
     int cheat_party_affinity_percent;  // 100..2000, increase only
+    // [XCDE] GH-392: collection point items, enemy chest materials, pickup radius, affinity coins and Future Connected
+    // Arts Coins (each 100..2000, increase only), plus a forced enemy chest tier (XCDE_CHEST_TIER_*).
+    bool cheat_collectibles, cheat_materials, cheat_collect_range, cheat_affinity_coins, cheat_arts_coins;
+    int cheat_collectibles_percent, cheat_materials_percent, cheat_collect_range_percent, cheat_affinity_coins_percent,
+        cheat_arts_coins_percent;
+    int cheat_chest_tier;
     bool cheat_no_fall_damage;
     bool cheat_high_jump; // [XCDE] T276: 8x jump height through the native jump impulse (runtime/hle/cheats_combat.c)
     bool camera_follow_jump; // [XCDE] T276: the field camera rises with the controlled character's jump (runtime/hle/party.c)

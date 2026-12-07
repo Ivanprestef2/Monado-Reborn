@@ -732,6 +732,140 @@ def _cheats_party_affinity(gen, addr):
 PATCHES[0x70000b63cc] = LocalOpPatch(0x2a0303f8, _cheats_party_affinity, 'GH-303',
                                      'scale only positive party affinity gains before the native add')
 
+
+# GH-392 (runtime/hle/cheats_options.c): more opt-in reward cheats. Every hook scales a positive gain (or rewrites a
+# value) where the game computes it and leaves the native caps, saves, events and notices in place. The helpers are
+# value-only, so the patched functions keep their register locals.
+def _checked(context, req):
+    def check(gen):
+        for site, expected in context.items():
+            if gen.word(site) != expected:
+                raise ValueError(f'{site:#x}: {req} native context changed')
+    return check
+
+
+# Affinity coins (main story only). f_70000ba860 (the EXP/AP/SP award) grants one coin per level a character gains
+# above its highest level so far: w8 = new levels, w9 = coins at +0x28, then the native 999 clamp and the notice value
+# (new - old). f_70000b9680 (the script's "add coins to every character") keeps its amount in w19 for the add, the 999
+# clamp and the notice.
+CHEATS_AFFINITY_COIN_CONTEXT = {
+    0x70000baac4: 0x6b090108,  # subs w8, w8, w9: levels above the highest so far
+    0x70000baac8: 0x5400012d,  # b.le: no new levels, no coins
+    0x70000baacc: 0xb9402ac9,  # ldr w9, [x22, #0x28]: current coins
+    0x70000baad4: 0x710f9d1f,  # cmp w8, #999
+    0x70000baae0: 0xb9002ac8,  # str w8, [x22, #0x28]
+    0x70000b96f0: 0xb9402808,  # ldr w8, [x0, #0x28]: current coins (script add)
+    0x70000b96f4: 0x0b130108,  # add w8, w8, w19
+    0x70000b96f8: 0x710f9d1f,  # cmp w8, #999
+}
+_affinity_coin_context = _checked(CHEATS_AFFINITY_COIN_CONTEXT, 'GH-392 affinity coin')
+
+
+def _cheats_affinity_coin_levelup(gen, addr):
+    _affinity_coin_context(gen)
+    return ('{ extern uint32_t xcde_cheats_affinity_coins(uint32_t); '
+            'c->x[8] = (uint32_t)((uint32_t)c->x[9] + xcde_cheats_affinity_coins((uint32_t)c->x[8])); }')
+
+
+def _cheats_affinity_coin_script(gen, addr):
+    _affinity_coin_context(gen)
+    return ('{ extern uint32_t xcde_cheats_affinity_coins(uint32_t); '
+            'c->x[19] = xcde_cheats_affinity_coins((uint32_t)c->x[1]); }')
+
+
+PATCHES[0x70000baad0] = LocalOpPatch(0x0b080128, _cheats_affinity_coin_levelup, 'GH-392',
+                                     'add w8, w9, w8 - scale the level-up affinity coins before the native 999 clamp')
+PATCHES[0x70000b96a4] = LocalOpPatch(0x2a0103f3, _cheats_affinity_coin_script, 'GH-392',
+                                     'mov w19, w1 - scale scripted affinity coin gains (all characters)')
+
+# Future Connected Arts Coins: f_70000bc900(root, amount, notify) only runs with the Future Connected bit set. It adds
+# w19 to save+0x6c4 with the native 99 clamp (losses take the other branch) and posts MsgAddArtsCoin with w19.
+CHEATS_ARTS_COIN_CONTEXT = {
+    0x70000bc930: 0x36180408,  # tbz w8, #3: Future Connected only
+    0x70000bc940: 0x7100067f,  # cmp w19, #1: gains only
+    0x70000bc94c: 0x0b130108,  # add w8, w8, w19
+    0x70000bc950: 0x71018d1f,  # cmp w8, #99
+}
+
+
+def _cheats_arts_coin(gen, addr):
+    _checked(CHEATS_ARTS_COIN_CONTEXT, 'GH-392 arts coin')(gen)
+    return ('{ extern uint32_t xcde_cheats_arts_coins(uint32_t); '
+            'c->x[19] = xcde_cheats_arts_coins((uint32_t)c->x[1]); }')
+
+
+PATCHES[0x70000bc924] = LocalOpPatch(0x2a0103f3, _cheats_arts_coin, 'GH-392',
+                                     'mov w19, w1 - scale Future Connected Arts Coin gains before the native 99 clamp')
+
+# Collection points (the blue orbs, Litemlist/valpoplist objects): f_700011cc20 compares the 3D squared distance to
+# the player with 2.3^2 (rodata 0x70009d3abc) before f_700011cde0 adds the picked item with f_70000afaf0(root, item,
+# count 1, notify...). The native add clamps the stack at 99.
+CHEATS_COLLECT_CONTEXT = {
+    0x700011cdc8: 0x2e20d400,  # faddp: squared distance
+    0x700011cdcc: 0x1e212000,  # fcmp s0, s1
+    0x700011cdd0: 0x1a9f87e0,  # cset w0, ls: in range
+    0x700011cdf8: 0x79410a61,  # ldrh w1, [x19, #0x84]: picked item
+    0x700011ce10: 0x97fe4b38,  # bl f_70000afaf0: native add item by id
+}
+_collect_context = _checked(CHEATS_COLLECT_CONTEXT, 'GH-392 collection point')
+
+
+def _cheats_collect_range(gen, addr):
+    _collect_context(gen)
+    return (_plain(gen, addr) + ' { extern uint32_t xcde_cheats_collect_radius_sq(uint32_t); '
+            'c->v[1] = xcde_cheats_collect_radius_sq((uint32_t)c->v[1]); }')
+
+
+def _cheats_collect_count(gen, addr):
+    _collect_context(gen)
+    return '{ extern uint32_t xcde_cheats_collectibles(void); c->x[2] = xcde_cheats_collectibles(); }'
+
+
+PATCHES[0x700011cdc4] = LocalOpPatch(0xbd4abd01, _cheats_collect_range, 'GH-392',
+                                     'ldr s1, [x8, #0xabc] - optional collection point pickup radius')
+PATCHES[0x700011ce00] = LocalOpPatch(0x320003e2, _cheats_collect_count, 'GH-392',
+                                     'mov w2, #1 - optional items per collection point pickup')
+
+# Enemy chest materials: f_70000c8750 puts up to two rolled materials (type 11) straight into the bag. Both slot
+# paths end in strh w8, [x0] with w8 = old count + 1 (new stack: 1; a stack reaching 99 stores 99 and skips the
+# first one). Scaling the + 1 there keeps the GH-348 quest roll hooks, the RNG and the native 99 clamp.
+CHEATS_MATERIAL_CONTEXT = {
+    0x70000c8828: 0x52800161,  # mov w1, #11: material bag table
+    0x70000c8850: 0x11000508,  # add w8, w8, #1
+    0x70000c8920: 0x52800161,  # mov w1, #11
+    0x70000c8948: 0x11000508,  # add w8, w8, #1
+}
+
+
+def _cheats_material(gen, addr):
+    _checked(CHEATS_MATERIAL_CONTEXT, 'GH-392 enemy material')(gen)
+    return ('{ extern uint32_t xcde_cheats_material_count(uint32_t); '
+            'c->x[8] = xcde_cheats_material_count((uint32_t)c->x[8]); '
+            'ST16(c->x[0], (uint32_t)c->x[8]); }')
+
+
+for _site in (0x70000c88a0, 0x70000c8980):
+    PATCHES[_site] = LocalOpPatch(0x79000008, _cheats_material, 'GH-392',
+                                  'strh w8, [x0] - optional enemy chest material count')
+
+# Enemy chest tier: f_70000c7d00 rolls 0 (no chest), 1 bronze, 2 silver or 3 gold for a defeated enemy. The optional
+# forced tier only replaces a rolled chest; enemies that drop nothing still drop nothing.
+CHEATS_CHEST_TIER_CONTEXT = {
+    0x70003fb16c: 0x34000220,  # cbz w0: no chest
+    0x70003fb178: 0xb90003e0,  # str w0, [sp]: chest rank in the spawn params
+}
+
+
+def _cheats_chest_tier(gen, addr):
+    _checked(CHEATS_CHEST_TIER_CONTEXT, 'GH-392 chest tier')(gen)
+    return ('{ extern uint32_t xcde_cheats_chest_tier(uint32_t); '
+            + _native_call(gen, addr, 0x70000c7d00) +
+            'c->x[0] = xcde_cheats_chest_tier((uint32_t)c->x[0]); }')
+
+
+PATCHES[0x70003fb168] = CallPatch(0x97f332e6, _cheats_chest_tier, 'GH-392',
+                                  'bl f_70000c7d00 - optional forced silver/gold enemy chest')
+
 # LINUX-072 (runtime/hle/cheats_combat.c): scale positive native event-9 HP loss once, after the native source/target
 # lookup. Normal and linked damage dispatch keep their own immunity / presentation.
 for _site, (_word, _helper) in {0x700049eabc: (0xb0003788, 'cheats_combat_hit'),
