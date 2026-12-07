@@ -2002,19 +2002,15 @@ void xcde_str_hash(Cpu *c) {
 
 // The layout evaluator runs each game frame but its channel callbacks use
 // integer key indices. Read the next affine sample before composing the node.
-static void xcde_speech_interpolate_node(uint64_t mgr, uint64_t list, uint64_t desc, uint64_t node) {
-    extern int xcde_present_fps(void);
-    int fps = xcde_present_fps();
-    if (fps > 0 && fps <= 30) return;
-
-    if (LD16(desc + 6) != 0) return;
+static bool xcde_speech_interpolate_node(uint64_t mgr, uint64_t list, uint64_t desc, uint64_t node) {
+    if (LD16(desc + 6) != 0) return false;
     uint64_t track = LD64(list + 24);
     if (LD32(track) != 17 || (LD16(track + 0x32) & 3) ||
         LD16(track + 0x38) != 16 || LD16(track + 0x3a) != 0)
-        return;
+        return false;
 
     unsigned key = LD16(node + 0x68);
-    if (key >= 16) return;
+    if (key >= 16) return false;
     uint64_t times = LD64(mgr + 0x2e0);
     uint32_t time_bits = LD32(times + 12 * LD16(desc + 2) + 4);
     float time;
@@ -2022,10 +2018,10 @@ static void xcde_speech_interpolate_node(uint64_t mgr, uint64_t list, uint64_t d
     uint64_t data = LD64(list + 16), keys = data + LD32(track + 4);
     unsigned start = LD16(keys + key * 4), end = LD16(keys + (key + 1) * 4);
     if (!(time > start && time < end) || (LD8(keys + (key + 1) * 4 + 2) & 1))
-        return;
+        return false;
 
     unsigned count = LD16(track + 0x30);
-    if (count > 4) return;
+    if (count > 4) return false;
     uint64_t selectors = LD64(0x7000b94aa8ull), setters = LD64(0x7000b94ab8ull);
     float next[6];
     memcpy(next, (const void *)(uintptr_t)(node + 52), sizeof next);
@@ -2076,24 +2072,190 @@ static void xcde_speech_interpolate_node(uint64_t mgr, uint64_t list, uint64_t d
                 scale[1] > 0.20f * scale[2] && scale[1] < 0.32f * scale[2];
         }
     }
-    if (!opening_curve) return;
+    if (!opening_curve) return false;
     float *local = (float *)(uintptr_t)(node + 52);
     float fraction = (time - start) / (end - start);
     for (unsigned i = 0; i < 6; ++i)
-        if (!isfinite(next[i]) || !isfinite(local[i])) return;
+        if (!isfinite(next[i]) || !isfinite(local[i])) return false;
     for (unsigned i = 0; i < 6; ++i)
         local[i] = fmaf(fraction, next[i] - local[i], local[i]);
+    return true;
 }
 
-void xcde_speech_interpolate(Cpu *c) {
-    if (c->x[23] != 0) return;
-    xcde_speech_interpolate_node(LD64(c->sp + 16), c->x[20], c->x[25], c->x[22]);
+// T-UI-ANIM-FPS (GitHub #388): menu and HUD layout animations above 30 FPS.
+// The layout clock (mgr+0x2e0, +4 per timeline) already advances by elapsed
+// authored frames, so it holds fractional frames above 30 FPS, but the
+// evaluator picks the key for (int)time and its setters copy that key's sample
+// unchanged: every animated pane steps at 30 Hz. The authored data is a stepped
+// curve sampled at 30 Hz (a key holds its value until the next key's frame), so
+// between the last whole frame before key k+1 and that frame, blend the node's
+// local transform/colour towards key k+1's sample. Integer times (every frame at
+// 30 FPS) are left untouched, and a key held over several frames still holds
+// until its final frame, so authored holds and pops keep their timing.
+// Only the known index selectors and float/colour setters are replayed; a node
+// using anything else keeps the native stepped value.
+static int g_ui_anim_fps = -1;
+static int g_ui_anim_trace = -1;
+static struct {
+    uint64_t next_ns;
+    unsigned nodes, fractional, blended, span1, span2_3, span4, unknown;
+} g_ui_anim_stats;
+
+static void ui_anim_trace(bool fractional, bool blended, unsigned span, bool unknown) {
+    g_ui_anim_stats.nodes++;
+    g_ui_anim_stats.fractional += fractional;
+    g_ui_anim_stats.blended += blended;
+    g_ui_anim_stats.unknown += unknown;
+    if (blended) {
+        if (span <= 1) g_ui_anim_stats.span1++;
+        else if (span <= 3) g_ui_anim_stats.span2_3++;
+        else g_ui_anim_stats.span4++;
+    }
+    uint64_t now = plat_now_ns();
+    if (now < g_ui_anim_stats.next_ns) return;
+    if (g_ui_anim_stats.next_ns)
+        fprintf(stderr, "[ui-anim] nodes=%u fractional=%u blended=%u span1=%u span2-3=%u span4+=%u unknown=%u\n",
+                g_ui_anim_stats.nodes, g_ui_anim_stats.fractional, g_ui_anim_stats.blended,
+                g_ui_anim_stats.span1, g_ui_anim_stats.span2_3, g_ui_anim_stats.span4,
+                g_ui_anim_stats.unknown);
+    memset(&g_ui_anim_stats, 0, sizeof g_ui_anim_stats);
+    g_ui_anim_stats.next_ns = now + 1000000000ull;
+}
+
+// Replays one channel of the layout evaluator for `key` into local[13]
+// (node +0x34..+0x67: translation, two basis pairs, colour multiply RGBA,
+// additive RGB). Returns false for a selector or setter it doesn't know.
+static bool ui_anim_channel(uint64_t selector, uint64_t setter, uint64_t samples, uint64_t indices,
+                            unsigned key, float local[13]) {
+    uint32_t idx;
+    switch (selector) {
+    case 0x7000755130ull: idx = LD8(indices + key); break;
+    case 0x7000755150ull: idx = LD16(indices + 2ull * key); break;
+    case 0x7000755170ull: idx = LD32(indices + 4ull * key); break;
+    default: return false;
+    }
+    const float *f;
+    const uint8_t *b;
+    switch (setter) {
+    case 0x7000755190ull: // translation
+        f = (const float *)(uintptr_t)(samples + 8ull * idx);
+        local[0] = f[0]; local[1] = f[1];
+        return true;
+    case 0x70007551b0ull: // first basis pair
+        f = (const float *)(uintptr_t)(samples + 8ull * idx);
+        local[2] = f[0]; local[3] = f[1];
+        return true;
+    case 0x70007551d0ull: // second basis pair
+        f = (const float *)(uintptr_t)(samples + 8ull * idx);
+        local[4] = f[0]; local[5] = f[1];
+        return true;
+    case 0x70007551f0ull: // both basis pairs, second pair stored first
+        f = (const float *)(uintptr_t)(samples + 16ull * idx);
+        local[4] = f[0]; local[5] = f[1]; local[2] = f[2]; local[3] = f[3];
+        return true;
+    }
+    float unorm = *(const float *)(uintptr_t)0x70009d3d28ull; // 1/255
+    switch (setter) {
+    case 0x7000755360ull: // discrete node[0x6b] value + flags: stays on key k until its frame
+        return true;
+    case 0x7000755220ull: // additive RGB, u8
+        b = (const uint8_t *)(uintptr_t)(samples + 4ull * idx);
+        for (unsigned i = 0; i < 3; ++i) local[10 + i] = (float)b[i] * unorm;
+        return true;
+    case 0x7000755270ull: // multiply RGBA, u8
+        b = (const uint8_t *)(uintptr_t)(samples + 4ull * idx);
+        for (unsigned i = 0; i < 4; ++i) local[6 + i] = (float)b[i] * unorm;
+        return true;
+    case 0x70007552d0ull: // multiply RGBA + additive RGB, u8
+        b = (const uint8_t *)(uintptr_t)(samples + 8ull * idx);
+        for (unsigned i = 0; i < 7; ++i) local[6 + i] = (float)b[i] * unorm;
+        return true;
+    }
+    return false;
+}
+
+static void xcde_ui_anim_interpolate_node(uint64_t mgr, uint64_t list, uint64_t desc, uint64_t node) {
+    uint64_t track = LD64(list + 0x18) + ((uint64_t)(int64_t)(int16_t)LD16(desc + 6) << 6);
+    if (LD16(track + 0x32) & 3) return;           // static track: always key 0
+    unsigned channels = LD16(track + 0x30);
+    if (channels == 0 || channels > 4) return;
+    unsigned key = LD16(node + 0x68), keys_n = LD16(track);
+    if (key + 1 >= keys_n) return;
+
+    uint64_t times = LD64(mgr + 0x2e0);
+    float time = *(const float *)(uintptr_t)(times + 12ull * LD16(desc + 2) + 4);
+    bool fractional = isfinite(time) && time != truncf(time);
+    if (!fractional) {
+        if (g_ui_anim_trace) ui_anim_trace(false, false, 0, false);
+        return;
+    }
+
+    uint64_t data = LD64(list + 0x10), keys = data + LD32(track + 4);
+    unsigned key_frame = LD16(keys + 4ull * key), next_frame = LD16(keys + 4ull * (key + 1));
+    if ((LD8(keys + 4ull * (key + 1) + 2) & 1) || next_frame > LD16(track + 0x38) || next_frame <= key_frame) {
+        if (g_ui_anim_trace) ui_anim_trace(true, false, 0, false);
+        return;
+    }
+    float fraction = time - (float)(next_frame - 1);
+    if (!(fraction > 0.0f && fraction < 1.0f)) {
+        if (g_ui_anim_trace) ui_anim_trace(true, false, 0, false);
+        return;
+    }
+
+    float *local = (float *)(uintptr_t)(node + 0x34);
+    float next[13];
+    memcpy(next, local, sizeof next);
+    uint64_t selectors = LD64(0x7000b94aa8ull), setters = LD64(0x7000b94ab8ull);
+    for (unsigned i = 0; i < channels; ++i) {
+        uint64_t selector = LD64(selectors + 8ull * LD8(track + 0x2c + i));
+        uint64_t setter = LD64(setters + 8ull * LD8(track + 0x28 + i));
+        if (!ui_anim_channel(selector, setter, data + LD32(track + 8 + 4 * i), data + LD32(track + 0x18 + 4 * i),
+                             key + 1, next)) {
+            if (g_ui_anim_trace) {
+                static uint64_t seen[16];
+                for (unsigned s = 0; s < 16; ++s) {
+                    if (seen[s] == (selector ^ setter << 1)) break;
+                    if (!seen[s]) {
+                        seen[s] = selector ^ setter << 1;
+                        fprintf(stderr, "[ui-anim] unknown channel selector=%#llx setter=%#llx\n",
+                                (unsigned long long)selector, (unsigned long long)setter);
+                        break;
+                    }
+                }
+                ui_anim_trace(true, false, 0, true);
+            }
+            return;
+        }
+    }
+    for (unsigned i = 0; i < 13; ++i)
+        if (!isfinite(next[i]) || !isfinite(local[i])) return;
+    for (unsigned i = 0; i < 13; ++i)
+        local[i] = fmaf(fraction, next[i] - local[i], local[i]);
+    if (g_ui_anim_trace) ui_anim_trace(true, true, next_frame - key_frame, false);
+}
+
+// Called by xcde_ui_layout_eval for every visible node after its channel
+// setters and before parent composition (idx is the node's list index).
+static void xcde_ui_node_interpolate(uint64_t mgr, uint64_t list, uint64_t desc, uint64_t node, int32_t idx) {
+    extern int xcde_present_fps(void);
+    int fps = xcde_present_fps();
+    if (fps > 0 && fps <= 30) return;
+
+    if (idx == 0 && xcde_speech_interpolate_node(mgr, list, desc, node)) return;
+
+    if (g_ui_anim_fps < 0) {
+        const char *e = getenv("XCDE_UI_ANIM_FPS");
+        g_ui_anim_fps = !(e && atoi(e) == 0);
+        e = getenv("XCDE_UI_ANIM_TRACE");
+        g_ui_anim_trace = e && atoi(e) != 0;
+    }
+    if (g_ui_anim_fps) xcde_ui_anim_interpolate_node(mgr, list, desc, node);
 }
 
 // [XCDE] Native replacement for f_7000754b30 (UI/HUD layout animation evaluator on guest t83,
 // 1.74% total CPU + large share of rt_dispatch). Replaces emulated NEON sl_ldm/sl_gen keyframe
 // search, inlines the 8 trivial node initializers + 3 selectors + 7 setters, preserves
-// T-SPEECH-FPS via xcde_speech_interpolate_node, and replaces 30+ fp_op_s calls.
+// T-SPEECH-FPS and T-UI-ANIM-FPS via xcde_ui_node_interpolate, and replaces 30+ fp_op_s calls.
 void xcde_ui_layout_eval(Cpu *c) {
     uint64_t mgr = c->x[0];
     uint64_t list_obj = c->x[1];
@@ -2346,9 +2508,8 @@ void xcde_ui_layout_eval(Cpu *c) {
             }
         }
 
-        // T-SPEECH-FPS: interpolate NPC speech opening transform before parent composition
-        if (idx == 0)
-            xcde_speech_interpolate_node(mgr, list_obj, desc_ptr, node_addr);
+        // T-SPEECH-FPS + T-UI-ANIM-FPS: interpolate between keys before parent composition
+        xcde_ui_node_interpolate(mgr, list_obj, desc_ptr, node_addr, idx);
 
         // Compose 2D affine transform & color/alpha with parent
         if (par_addr == 0ull) {
