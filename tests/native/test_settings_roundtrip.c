@@ -42,8 +42,52 @@ static void check_party_affinity(void) {
     xcde_cheats_publish(&opts);
     assert(xcde_cheats_party_affinity(20) == 20 && g_cheats_reported == 0);
 }
+// [XCDE] GH-392: the value-only reward helpers behind the patches.py hooks.
+static uint32_t f32_bits(float f) { uint32_t u; memcpy(&u, &f, sizeof u); return u; }
+static float bits_f32(uint32_t u) { float f; memcpy(&f, &u, sizeof f); return f; }
+static void check_more_cheats(void) {
+    xcde_cheats_publish(NULL);
+    assert(xcde_cheats_collectibles() == 1 && xcde_cheats_material_count(5) == 5);
+    assert(xcde_cheats_affinity_coins(2) == 2 && xcde_cheats_arts_coins(3) == 3);
+    assert(xcde_cheats_collect_radius_sq(f32_bits(5.29f)) == f32_bits(5.29f));
+    for (uint32_t rank = 0; rank <= 4; rank++) assert(xcde_cheats_chest_tier(rank) == rank);
+    Settings opts = {.cheat_collectibles_percent = 300, .cheat_materials_percent = 500, .cheat_collect_range_percent = 200,
+                     .cheat_affinity_coins_percent = 1000, .cheat_arts_coins_percent = 2000};
+    xcde_cheats_publish(&opts);  // percentages without the switches change nothing
+    assert(xcde_cheats_collectibles() == 1 && xcde_cheats_material_count(5) == 5 && g_cheats_reported == 0);
+    opts.cheat_collectibles = opts.cheat_materials = opts.cheat_collect_range = true;
+    opts.cheat_affinity_coins = opts.cheat_arts_coins = true;
+    xcde_cheats_publish(&opts);
+    assert(g_cheats_reported == 1);
+    assert(xcde_cheats_collectibles() == 3);
+    assert(xcde_cheats_material_count(1) == 5 && xcde_cheats_material_count(6) == 10);  // new stack / old 5 + 5
+    assert(xcde_cheats_material_count(97) == 99 && xcde_cheats_material_count(99) == 99);  // the native 99 cap
+    assert(xcde_cheats_material_count(0) == 0 && xcde_cheats_material_count(0x10003) == 7);  // 16-bit count
+    assert(bits_f32(xcde_cheats_collect_radius_sq(f32_bits(5.29f))) == 5.29f * 4.0f);
+    assert(xcde_cheats_collect_radius_sq(f32_bits(-1.0f)) == f32_bits(-1.0f));  // not a radius: native
+    assert(xcde_cheats_affinity_coins(1) == 10 && xcde_cheats_affinity_coins(500) == 999);
+    assert(xcde_cheats_affinity_coins(0) == 0 && xcde_cheats_affinity_coins((uint32_t)-3) == (uint32_t)-3);
+    assert(xcde_cheats_arts_coins(1) == 20 && xcde_cheats_arts_coins(10) == 99 && xcde_cheats_arts_coins((uint32_t)-1) == (uint32_t)-1);
+    opts.cheat_collectibles_percent = 150;  // whole items, rounded down
+    xcde_cheats_publish(&opts);
+    assert(xcde_cheats_collectibles() == 1);
+    Settings tier = {.cheat_chest_tier = XCDE_CHEST_TIER_SILVER};
+    xcde_cheats_publish(&tier);
+    assert(g_cheats_reported == 1);
+    assert(xcde_cheats_chest_tier(0) == 0 && xcde_cheats_chest_tier(1) == 2 && xcde_cheats_chest_tier(3) == 2);
+    tier.cheat_chest_tier = XCDE_CHEST_TIER_GOLD;
+    xcde_cheats_publish(&tier);
+    assert(xcde_cheats_chest_tier(0) == 0 && xcde_cheats_chest_tier(1) == 3 && xcde_cheats_chest_tier(2) == 3);
+    tier.cheat_chest_tier = 7;  // out of range: the game's roll
+    xcde_cheats_publish(&tier);
+    assert(xcde_cheats_chest_tier(1) == 1 && g_cheats_reported == 0);
+    assert(xcde_cheat_chest_tier("2") == XCDE_CHEST_TIER_GOLD && xcde_cheat_chest_tier("1") == XCDE_CHEST_TIER_SILVER);
+    assert(xcde_cheat_chest_tier("3") == 0 && xcde_cheat_chest_tier("") == 0 && xcde_cheat_chest_tier("11") == 0);
+    xcde_cheats_publish(NULL);
+}
 int main(int argc, char **argv) {
     check_party_affinity();
+    check_more_cheats();
     assert(argc == 2);
 #ifdef _WIN32
     assert(!_putenv_s("XCDE_INI", argv[1]));
@@ -60,6 +104,7 @@ int main(int argc, char **argv) {
           "cheat_damage_dealt = 1\ncheat_damage_dealt_percent = 250\ncheat_exp = 2\ncheat_exp_percent = 1o0\n"
           "cheat_enemy_health = true\ncheat_enemy_health_percent = 5\ncheat_high_jump = true\ncamera_follow_jump = true\n"
           "cheat_party_affinity = true\ncheat_party_affinity_percent = 1500\n"
+          "cheat_affinity_coins = 1\ncheat_affinity_coins_percent = 500\ncheat_materials_percent = 99\ncheat_chest_tier = 2\n"
           "grass_lod = extreme\n"
           "audio_channels = 5.1\n"
           "future_plugin = preserve this\n", f); fclose(f);
@@ -165,6 +210,9 @@ int main(int argc, char **argv) {
     // Recognized cheat settings serialize canonically, rather than passing through as unknown INI keys.
     assert(strstr(data, "cheat_party_affinity = 1\n"));
     assert(strstr(data, "cheat_party_affinity_percent = 1500\n"));
+    assert(strstr(data, "cheat_affinity_coins = 1\ncheat_affinity_coins_percent = 500\n"));  // [XCDE] GH-392
+    assert(strstr(data, "cheat_materials = 0\ncheat_materials_percent = 100\n"));  // below 1x reads as 1x
+    assert(strstr(data, "cheat_chest_tier = 2\n"));
     g_settings.res_mode = RES_1_5; g_settings.run_speed = 2.0f; g_settings.run_speed_combat_default = false; g_settings.ui_scale = 75; g_settings.fps_overlay_scale = 80; g_settings.fps_overlay_pos = PERF_POS_TOP_RIGHT; settings_save();
     g_settings.res_mode = RES_MATCH; g_settings.run_speed = 1.0f; g_settings.run_speed_combat_default = true; g_settings.ui_scale = 100; g_settings.fps_overlay_scale = 0; g_settings.fps_overlay_pos = 0; settings_load();
     assert(g_settings.res_mode == RES_1_5 && g_settings.run_speed == 2.0f && !g_settings.run_speed_combat_default);  // [XCDE] GitHub #100, #365
