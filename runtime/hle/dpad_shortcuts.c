@@ -6,7 +6,7 @@
 //
 // This module detects clean rising edges of D-pad Left/Right (with no L/R/ZL/ZR modifiers held) and
 // feeds the configured action into XCDE's own field shortcut pipeline (f_7000535f90):
-//   - Native shortcuts (System=1, Main Menu=2, Quest Log=3, Area Maps=4) go straight through
+//   - Native shortcuts (System=1, Main Menu=2, Area Map=3, Quest Log=4; GH-407) go straight through
 //     field_ctrl + 0x52c, inheriting all 16+ native field guards (combat, cutscenes, active menus,
 //     tutorials, climbing/swimming/falling, Area Maps story locks).
 //   - Main Menu submenus (Change Time, Items, Change Equipment, Arts, Skill Trees, Affinity Chart,
@@ -38,8 +38,8 @@ enum {
 #define FN_ROOT_TO_FLAGS     0x7000592a30ull  // (&root) -> flags
 #define FN_ROOT_TO_MENU_MGR  0x7000592a90ull  // (&root) -> menu_mgr
 #define FN_FLAGS_LOCKED      0x70000e7ff0ull  // (flags, mask) -> bool
-#define FN_MENU_QUEST_LOCKED 0x70000eca70ull  // (menu_mgr) -> bool
-#define FN_QUEST_UNLOCKED    0x70000b4660ull  // (root) -> bool
+#define FN_MENU_AREA_LOCKED  0x70000eca70ull  // (menu_mgr) -> bool: req3 queue guard (f_7000539520)
+#define FN_AREA_UNLOCKED     0x70000b4660ull  // (root) -> bool: req3 queue guard (f_7000539520)
 #define FN_SEQ_GET_MGR       0x70002ef850ull  // (parent_seq) -> seq_mgr
 #define FN_ALLOC             0x7000029660ull  // (size, alloc, align, tag, line) -> ptr
 #define FN_SEQ_PUSH          0x70001cb7e0ull  // (seq_mgr, seq, flag)
@@ -55,6 +55,7 @@ typedef struct {
 } DpadSubmenuSpec;
 
 // Verified against Main Menu dispatcher f_700036c390 and unlock builder f_70003674d0.
+// GH-407: the Collectopaedia / Heart-to-Hearts entries were transposed in this table.
 static const DpadSubmenuSpec k_submenu_specs[] = {
     {XCDE_DPAD_ACTION_CHANGE_TIME,     0x388ull,  0x70003c1610ull, 0,               false, false},
     {XCDE_DPAD_ACTION_ITEMS,           0x5108ull, 0x7000352f20ull, 0,               false, true},
@@ -62,8 +63,8 @@ static const DpadSubmenuSpec k_submenu_specs[] = {
     {XCDE_DPAD_ACTION_ARTS,            0xe78ull,  0x70002c0bb0ull, 0x70000cca20ull, false, false},
     {XCDE_DPAD_ACTION_SKILL_TREES,     0x2a98ull, 0x70003a75d0ull, 0x70000ba210ull, true,  false},
     {XCDE_DPAD_ACTION_AFFINITY_CHART,  0x140ull,  0x700035b370ull, 0x70000cc850ull, true,  false},
-    {XCDE_DPAD_ACTION_COLLECTOPAEDIA,  0x2ad0ull, 0x70002cb380ull, 0x70000cc970ull, false, false},
-    {XCDE_DPAD_ACTION_HEART_TO_HEARTS, 0xb78ull,  0x70002edf40ull, 0x70000cc8e0ull, false, false},
+    {XCDE_DPAD_ACTION_COLLECTOPAEDIA,  0xb78ull,  0x70002edf40ull, 0x70000cc8e0ull, false, false},
+    {XCDE_DPAD_ACTION_HEART_TO_HEARTS, 0x2ad0ull, 0x70002cb380ull, 0x70000cc970ull, false, false},
     {XCDE_DPAD_ACTION_ACHIEVEMENTS,    0x9e8ull,  0x70003829a0ull, 0x70000ccba0ull, true,  false},
 };
 
@@ -163,22 +164,24 @@ void xcde_dpad_field_tick(Cpu *c) {
     case XCDE_DPAD_ACTION_MAIN_MENU:
         ST32(field_ctrl + 0x52cull, 2u);
         break;
-    case XCDE_DPAD_ACTION_QUEST_LOG: {
-        // Mirror f_7000539520's native Quest Log unlock checks before queueing req = 3.
+    case XCDE_DPAD_ACTION_QUEST_LOG:
+        // req = 4: the validator applies the native Quest Log guards itself.
+        ST32(field_ctrl + 0x52cull, 4u);
+        break;
+    case XCDE_DPAD_ACTION_AREA_MAPS: {
+        // req = 3 is the current-area map (vanilla Y shortcut), not the Quest Log (GH-407).
+        // Mirror f_7000539520's queue guards, which the validator does not re-check for req 3.
         uint64_t root = call_guest5(c, FN_FIELD_ROOT, field_ctrl, 0, 0, 0, 0);
         if (!range_ok(root, 8) || !range_ok(c->sp, 1) || c->sp < GUEST_LO + 0x100) break;
         uint64_t scratch = (c->sp - 0x80) & ~15ull;
         ST64(scratch, root);
         uint64_t menu_mgr = call_guest5(c, FN_ROOT_TO_MENU_MGR, scratch, 0, 0, 0, 0);
         if (!range_ok(menu_mgr, 8)) break;
-        if ((call_guest5(c, FN_MENU_QUEST_LOCKED, menu_mgr, 0, 0, 0, 0) & 1) != 0) break;
-        if ((call_guest5(c, FN_QUEST_UNLOCKED, root, 0, 0, 0, 0) & 1) == 0) break;
+        if ((call_guest5(c, FN_MENU_AREA_LOCKED, menu_mgr, 0, 0, 0, 0) & 1) != 0) break;
+        if ((call_guest5(c, FN_AREA_UNLOCKED, root, 0, 0, 0, 0) & 1) == 0) break;
         ST32(field_ctrl + 0x52cull, 3u);
         break;
     }
-    case XCDE_DPAD_ACTION_AREA_MAPS:
-        ST32(field_ctrl + 0x52cull, 4u);
-        break;
     case XCDE_DPAD_ACTION_PARTY_PREV:
     case XCDE_DPAD_ACTION_PARTY_NEXT: {
         // Only switch during field exploration (not in combat, where D-pad Left/Right moves the Arts cursor).
