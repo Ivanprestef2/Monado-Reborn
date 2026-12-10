@@ -603,6 +603,12 @@ static const char *const k_en[][2] = {
      "Multiplies the controlled character's movement speed (in battle too). The game still\n"
      "resolves the ground and collisions; animations keep their original timing.\n"
      "It can also be changed in the game, in the menu's Cheats tab."},
+    {"Multiplica la velocidad al escalar escaleras y lianas. El multiplicador de velocidad al correr no\n"
+     "afecta a la escalada; el juego sigue resolviendo la escalada y las colisiones.\n"
+     "También se puede cambiar dentro del juego, en el menú, pestaña Trucos.",
+     "Multiplies the speed of climbing ladders and vines. The run speed multiplier does not\n"
+     "affect climbing; the game still resolves the climb and collisions.\n"
+     "It can also be changed in the game, in the menu's Cheats tab."},
     {"Vibración del mando", "Gamepad vibration"},
     {"Activa el motor del mando cuando el juego manda vibración (por ejemplo en combate).\n"
      "También se puede cambiar dentro del juego, en el menú, pestaña Controles.",
