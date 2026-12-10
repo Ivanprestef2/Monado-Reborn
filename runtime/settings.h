@@ -97,6 +97,7 @@ typedef struct {
     int fps;  // [XCDE] frame rate target: 30 (the game's own), 60, 120, 144..., custom 15..1000, 0 = unlimited (runtime/hle/framepace.c)
     int fps_limiter;  // [XCDE] FPS_LIMITER_*: default (game limiter) or early (RTSS / MangoHud style host cap)
     float run_speed;     // [XCDE] GitHub #100: player movement multiplier (1.0 original, 1.5, 2.0): runtime/hle/party.c
+    float climb_speed;   // [XCDE] GitHub #402: ladder-climbing speed multiplier (1.0, 1.5, 2.0): runtime/hle/party.c
     bool run_speed_combat_default; // [XCDE] GitHub #365: keep default 1x movement speed during combat
     uint32_t hud_scale_disabled; // HUD scaling overrides relative to each group’s default.
     bool hud_screen_edges; // Move side HUD groups to the screen edges on ultrawide (default: centered).
@@ -147,8 +148,12 @@ typedef struct {
     bool cheat_collectibles, cheat_materials, cheat_collect_range, cheat_affinity_coins, cheat_arts_coins;
     int cheat_collectibles_percent, cheat_materials_percent, cheat_collect_range_percent, cheat_affinity_coins_percent,
         cheat_arts_coins_percent;
+    // [XCDE] GH-223: valuables (item type 12, e.g. quest/trade grants) and Time Attack Noponstones (each 100..2000).
+    bool cheat_valuables, cheat_noponstones;
+    int cheat_valuables_percent, cheat_noponstones_percent;
     int cheat_chest_tier;
     bool cheat_no_fall_damage;
+    bool cheat_mine_no_delay; // [XCDE] GH-401: crystal deposits can be mined again at once (no 1s cooldown)
     bool cheat_high_jump; // [XCDE] T276: 8x jump height through the native jump impulse (runtime/hle/cheats_combat.c)
     bool camera_follow_jump; // [XCDE] T276: the field camera rises with the controlled character's jump (runtime/hle/party.c)
     bool auto_loot_enemy_drops; // [XCDE] GH-368: automatically collect defeated enemies' drops without spawning 3D chests

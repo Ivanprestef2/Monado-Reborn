@@ -1083,6 +1083,17 @@
       "defaults": { "run_speed": "1.00" }
     },
     {
+      "id": "climb_speed", "label": "Climbing speed",
+      "group": "Gameplay",
+      "help": "Speeds up climbing ladders and vines. The run speed multiplier does not affect climbing.",
+      "choices": [
+        { "label": "Normal", "set": { "climb_speed": "1.00" } },
+        { "label": "Fast (1.5x)", "set": { "climb_speed": "1.50" } },
+        { "label": "Very fast (2x)", "set": { "climb_speed": "2.00" } }
+      ],
+      "defaults": { "climb_speed": "1.00" }
+    },
+    {
       "id": "run_speed_combat_default", "label": "Default speed during combat",
       "group": "Gameplay",
       "help": "Keeps the game's normal (1x) movement speed during combat while using a faster run speed in the field.",
@@ -1298,6 +1309,31 @@
       "defaults": { "cheat_materials": "0", "cheat_materials_percent": "100" }
     },
     {
+      "id": "cheat_valuables", "label": "Valuables gained",
+      "group": "Cheats",
+      "help": "Multiplies valuables received (quest items, ether cylinders, trade goods). Stacks still stop at 99. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_valuables": "0" } },
+        { "label": "2x", "set": { "cheat_valuables": "1", "cheat_valuables_percent": "200" } },
+        { "label": "3x", "set": { "cheat_valuables": "1", "cheat_valuables_percent": "300" } },
+        { "label": "5x", "set": { "cheat_valuables": "1", "cheat_valuables_percent": "500" } },
+        { "label": "10x", "set": { "cheat_valuables": "1", "cheat_valuables_percent": "1000" } }
+      ],
+      "defaults": { "cheat_valuables": "0", "cheat_valuables_percent": "100" }
+    },
+    {
+      "id": "cheat_noponstones", "label": "Time Attack Noponstones gained",
+      "group": "Cheats",
+      "help": "Multiplies the Noponstones earned for clearing a Time Attack stage, including its rank bonus. The game's balance cap still applies. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_noponstones": "0" } },
+        { "label": "2x", "set": { "cheat_noponstones": "1", "cheat_noponstones_percent": "200" } },
+        { "label": "5x", "set": { "cheat_noponstones": "1", "cheat_noponstones_percent": "500" } },
+        { "label": "10x", "set": { "cheat_noponstones": "1", "cheat_noponstones_percent": "1000" } }
+      ],
+      "defaults": { "cheat_noponstones": "0", "cheat_noponstones_percent": "100" }
+    },
+    {
       "id": "cheat_collect_range", "label": "Collectible pickup range",
       "group": "Cheats",
       "help": "Multiplies the distance from which a collection point is picked up. Achievements earned with it on count as Casual.",
@@ -1340,6 +1376,16 @@
         { "label": "On", "set": { "cheat_high_jump": "1" } }
       ],
       "defaults": { "cheat_high_jump": "0" }
+    },
+    {
+      "id": "cheat_mine_no_delay", "label": "No crystal mining delay",
+      "group": "Cheats",
+      "help": "Crystal deposits can be mined again as soon as the mining action ends, with no cooldown pause between attempts. Respawning after depletion is unchanged. Achievements earned with it on count as Casual.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_mine_no_delay": "0" } },
+        { "label": "On", "set": { "cheat_mine_no_delay": "1" } }
+      ],
+      "defaults": { "cheat_mine_no_delay": "0" }
     },
     {
       "id": "camera_follow_jump", "label": "Camera follows jumps",

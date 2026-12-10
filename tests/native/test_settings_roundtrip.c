@@ -83,6 +83,21 @@ static void check_more_cheats(void) {
     assert(xcde_cheats_chest_tier(1) == 1 && g_cheats_reported == 0);
     assert(xcde_cheat_chest_tier("2") == XCDE_CHEST_TIER_GOLD && xcde_cheat_chest_tier("1") == XCDE_CHEST_TIER_SILVER);
     assert(xcde_cheat_chest_tier("3") == 0 && xcde_cheat_chest_tier("") == 0 && xcde_cheat_chest_tier("11") == 0);
+    // [XCDE] GH-223/GH-401: valuables (type 12 only), Time Attack Noponstones and the crystal-deposit cooldown.
+    assert(xcde_cheats_valuables_count(12, 2) == 2 && xcde_cheats_noponstones(100) == 100);
+    assert(bits_f32(xcde_cheats_mine_timer(f32_bits(1.0f), f32_bits(0.25f))) == 0.75f);
+    Settings extra = {.cheat_valuables = true, .cheat_valuables_percent = 300, .cheat_noponstones = true,
+                      .cheat_noponstones_percent = 500, .cheat_mine_no_delay = true};
+    xcde_cheats_publish(&extra);
+    assert(g_cheats_reported == 1);
+    assert(xcde_cheats_valuables_count(12, 2) == 6 && xcde_cheats_valuables_count(12, 0) == 0 && xcde_cheats_valuables_count(12, 99) == 99);
+    assert(xcde_cheats_valuables_count(10, 2) == 2 && xcde_cheats_valuables_count(11, 2) == 2 && xcde_cheats_valuables_count(13, 2) == 2);
+    assert(xcde_cheats_noponstones(100) == 500 && xcde_cheats_noponstones(0) == 0 && xcde_cheats_noponstones(999999999u) == 999999999u);
+    assert(bits_f32(xcde_cheats_mine_timer(f32_bits(1.0f), f32_bits(0.016f))) == 0.0f);  // cooldown skipped
+    assert(bits_f32(xcde_cheats_mine_timer(f32_bits(0.5f), f32_bits(1.0f))) == -0.5f);  // already expired: native
+    extra.cheat_mine_no_delay = false;
+    xcde_cheats_publish(&extra);
+    assert(bits_f32(xcde_cheats_mine_timer(f32_bits(1.0f), f32_bits(0.25f))) == 0.75f);  // native countdown again
     xcde_cheats_publish(NULL);
 }
 int main(int argc, char **argv) {
@@ -99,12 +114,13 @@ int main(int argc, char **argv) {
           "gpu_gpl = off\ngpu_memory_budget = 0\ngpu_preset = performance\n"
           "occlusion = on\n"
           "vulkan_api = 1.2\nfps_overlay = 0\nfps_overlay_style = simple\nupscaler = auto\n"
-          "stick_deadzone = 20\neffects_off = 1\nrun_speed = 1.5\nrun_speed_combat_default = 1\nui_scale = 30\nfps_overlay_scale = 300\nfps_overlay_position = bottom-right\n"
+          "stick_deadzone = 20\neffects_off = 1\nrun_speed = 1.5\nclimb_speed = 1.5\nrun_speed_combat_default = 1\nui_scale = 30\nfps_overlay_scale = 300\nfps_overlay_position = bottom-right\n"
           "window = 1920x1080\n"
           "cheat_damage_dealt = 1\ncheat_damage_dealt_percent = 250\ncheat_exp = 2\ncheat_exp_percent = 1o0\n"
           "cheat_enemy_health = true\ncheat_enemy_health_percent = 5\ncheat_high_jump = true\ncamera_follow_jump = true\n"
           "cheat_party_affinity = true\ncheat_party_affinity_percent = 1500\n"
           "cheat_affinity_coins = 1\ncheat_affinity_coins_percent = 500\ncheat_materials_percent = 99\ncheat_chest_tier = 2\n"
+          "cheat_valuables = 1\ncheat_valuables_percent = 300\ncheat_noponstones = true\ncheat_noponstones_percent = 50\ncheat_mine_no_delay = 1\n"
           "grass_lod = extreme\n"
           "audio_channels = 5.1\n"
           "future_plugin = preserve this\n", f); fclose(f);
@@ -148,6 +164,7 @@ int main(int argc, char **argv) {
     assert(!unsetenv("XCDE_GRASS_DISTANCE"));
 #endif
     assert(g_settings.run_speed == 1.5f);  // [XCDE] GitHub #100
+    assert(g_settings.climb_speed == 1.5f);  // [XCDE] GitHub #402
     assert(g_settings.run_speed_combat_default);  // [XCDE] GitHub #365
     assert(g_settings.ui_scale == 50);  // [XCDE] GitHub #121: below the minimum, clamped
     assert(g_settings.res_mode == RES_1_5);
@@ -169,6 +186,9 @@ int main(int argc, char **argv) {
     assert(g_settings.cheat_high_jump);  // [XCDE] T276: x8 jump opt-in
     assert(g_settings.camera_follow_jump);  // [XCDE] T276: camera follows jumps
     assert(xcde_cheats_snapshot().high_jump);  // published to the guest jump hook by settings_load
+    assert(g_settings.cheat_valuables && g_settings.cheat_valuables_percent == 300);  // [XCDE] GH-223
+    assert(g_settings.cheat_noponstones && g_settings.cheat_noponstones_percent == 100);  // 50 % is below the 1x floor
+    assert(g_settings.cheat_mine_no_delay && xcde_cheats_snapshot().mine_no_delay);  // [XCDE] GH-401
     xcde_quality_apply(&g_settings,QUALITY_POTATO); g_settings.effects_off=EFFECT_SSR;
     g_settings.cheat_sp = true; g_settings.cheat_sp_percent = 2500;  // [XCDE] out of range: saved as 1x
     g_settings.cheat_no_fall_damage = true;
@@ -213,9 +233,14 @@ int main(int argc, char **argv) {
     assert(strstr(data, "cheat_affinity_coins = 1\ncheat_affinity_coins_percent = 500\n"));  // [XCDE] GH-392
     assert(strstr(data, "cheat_materials = 0\ncheat_materials_percent = 100\n"));  // below 1x reads as 1x
     assert(strstr(data, "cheat_chest_tier = 2\n"));
-    g_settings.res_mode = RES_1_5; g_settings.run_speed = 2.0f; g_settings.run_speed_combat_default = false; g_settings.ui_scale = 75; g_settings.fps_overlay_scale = 80; g_settings.fps_overlay_pos = PERF_POS_TOP_RIGHT; settings_save();
-    g_settings.res_mode = RES_MATCH; g_settings.run_speed = 1.0f; g_settings.run_speed_combat_default = true; g_settings.ui_scale = 100; g_settings.fps_overlay_scale = 0; g_settings.fps_overlay_pos = 0; settings_load();
+    assert(strstr(data, "cheat_valuables = 1\ncheat_valuables_percent = 300\n"));  // [XCDE] GH-223
+    assert(strstr(data, "cheat_noponstones = 1\ncheat_noponstones_percent = 100\n"));  // below 1x reads as 1x
+    assert(strstr(data, "cheat_mine_no_delay = 1\n"));  // [XCDE] GH-401
+    assert(strstr(data, "climb_speed = 1.50\n"));  // [XCDE] GitHub #402
+    g_settings.res_mode = RES_1_5; g_settings.run_speed = 2.0f; g_settings.climb_speed = 2.0f; g_settings.run_speed_combat_default = false; g_settings.ui_scale = 75; g_settings.fps_overlay_scale = 80; g_settings.fps_overlay_pos = PERF_POS_TOP_RIGHT; settings_save();
+    g_settings.res_mode = RES_MATCH; g_settings.run_speed = 1.0f; g_settings.climb_speed = 1.0f; g_settings.run_speed_combat_default = true; g_settings.ui_scale = 100; g_settings.fps_overlay_scale = 0; g_settings.fps_overlay_pos = 0; settings_load();
     assert(g_settings.res_mode == RES_1_5 && g_settings.run_speed == 2.0f && !g_settings.run_speed_combat_default);  // [XCDE] GitHub #100, #365
+    assert(g_settings.climb_speed == 2.0f);  // [XCDE] GitHub #402 round-trips too
     assert(g_settings.ui_scale == 75);  // [XCDE] GitHub #121
     g_settings.hud_screen_edges = true;
     settings_save();

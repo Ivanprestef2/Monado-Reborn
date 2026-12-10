@@ -304,6 +304,7 @@ struct Cfg {
     bool save_slots_99 = true;   // 99 manual save slots (Monado II port), runtime/hle/expanded_saves.c; false = native
     float run_speed = 1.0f;     // GitHub #100: player movement multiplier (1, 1.5, 2), runtime/hle/party.c
     bool run_speed_combat_default = false; // GitHub #365: keep 1x movement speed during combat
+    float climb_speed = 1.0f;     // GitHub #402: ladder-climbing speed multiplier (1, 1.5, 2), runtime/hle/party.c
     Settings cheats = {};       // [XCDE] Monado II cheats: only the cheat_* fields are used; the controls, keys and
                                 // validation are the game's (runtime/cheats_options.h)
     bool show_fps = false;
@@ -594,13 +595,19 @@ static const char *const k_en[][2] = {
     {"No se pudo crear el reporte (falta tar.exe de Windows)", "Could not create the report (Windows' tar.exe is missing)"},
     {"No se pudo crear el reporte", "Could not create the report"}, {"Reporte creado: ", "Report created: "},
     {" (adjúntalo al reportar el problema)", " (attach it to the bug report)"},
-    {"Velocidad al correr", "Run speed"}, {"Normal (x1)", "Normal (x1)"}, {"Rápida (x1.5)", "Fast (x1.5)"},
+    {"Velocidad al correr", "Run speed"}, {"Velocidad al escalar", "Climbing speed"}, {"Normal (x1)", "Normal (x1)"}, {"Rápida (x1.5)", "Fast (x1.5)"},
     {"Muy rápida (x2)", "Very fast (x2)"},
     {"Multiplica la velocidad del personaje controlado (también en combate). El juego sigue\n"
      "resolviendo el suelo y las colisiones; las animaciones mantienen su ritmo original.\n"
      "También se puede cambiar dentro del juego, en el menú, pestaña Trucos.",
      "Multiplies the controlled character's movement speed (in battle too). The game still\n"
      "resolves the ground and collisions; animations keep their original timing.\n"
+     "It can also be changed in the game, in the menu's Cheats tab."},
+    {"Multiplica la velocidad al escalar escaleras y lianas. El multiplicador de velocidad al correr no\n"
+     "afecta a la escalada; el juego sigue resolviendo la escalada y las colisiones.\n"
+     "También se puede cambiar dentro del juego, en el menú, pestaña Trucos.",
+     "Multiplies the speed of climbing ladders and vines. The run speed multiplier does not\n"
+     "affect climbing; the game still resolves the climb and collisions.\n"
      "It can also be changed in the game, in the menu's Cheats tab."},
     {"Vibración del mando", "Gamepad vibration"},
     {"Activa el motor del mando cuando el juego manda vibración (por ejemplo en combate).\n"
@@ -814,7 +821,8 @@ static void load() {
         g.cheats.cheat_ap_percent = g.cheats.cheat_sp_percent = g.cheats.cheat_gold_percent =
         g.cheats.cheat_enemy_health_percent = g.cheats.cheat_quest_material_drops_percent =
         g.cheats.cheat_party_affinity_percent = g.cheats.cheat_collectibles_percent = g.cheats.cheat_materials_percent =
-        g.cheats.cheat_collect_range_percent = g.cheats.cheat_affinity_coins_percent = g.cheats.cheat_arts_coins_percent = 100;
+        g.cheats.cheat_collect_range_percent = g.cheats.cheat_affinity_coins_percent = g.cheats.cheat_arts_coins_percent =
+        g.cheats.cheat_valuables_percent = g.cheats.cheat_noponstones_percent = 100;
     for (int i = 0; i < NPAD; i++) g.pad[i] = k_def_pad[i];
     for (int i = 0; i < NACT; i++) g.key[i] = k_def_key[i], g.key2[i] = k_def_key2[i];
     FILE *f = xcde_utf8_fopen(path("xcde.ini").c_str(), "r");
@@ -875,6 +883,7 @@ static void load() {
         else if (!strcmp(k, "save_slots_99")) g.save_slots_99 = !strcmp(v, "1") || !strcmp(v, "true");
         else if (!strcmp(k, "run_speed")) { float x = (float)atof(v); g.run_speed = x < 1.0f ? 1.0f : x > 2.0f ? 2.0f : x; }
         else if (!strcmp(k, "run_speed_combat_default")) g.run_speed_combat_default = xcde_cheat_enabled(v);  // [XCDE] GitHub #365
+        else if (!strcmp(k, "climb_speed")) { float x = (float)atof(v); g.climb_speed = x < 1.0f ? 1.0f : x > 2.0f ? 2.0f : x; }  // [XCDE] GitHub #402
         // [XCDE] Monado II cheats: the same keys and value rules as the game (runtime/host/settings_ini.c)
 #define LOAD_CHEAT(name, minimum) \
         else if (!strcmp(k, "cheat_" #name)) g.cheats.cheat_##name = xcde_cheat_enabled(v); \
@@ -883,6 +892,7 @@ static void load() {
 #undef LOAD_CHEAT
         else if (!strcmp(k, "cheat_no_fall_damage")) g.cheats.cheat_no_fall_damage = xcde_cheat_enabled(v);
         else if (!strcmp(k, "cheat_high_jump")) g.cheats.cheat_high_jump = xcde_cheat_enabled(v);  // [XCDE] T276
+        else if (!strcmp(k, "cheat_mine_no_delay")) g.cheats.cheat_mine_no_delay = xcde_cheat_enabled(v);  // [XCDE] GH-401
         else if (!strcmp(k, "cheat_chest_tier")) g.cheats.cheat_chest_tier = xcde_cheat_chest_tier(v);  // [XCDE] GH-392
         else if (!strcmp(k, "camera_follow_jump")) g.cheats.camera_follow_jump = xcde_cheat_enabled(v);  // [XCDE] T276: camera follows jumps
         else if (!strcmp(k, "auto_loot_enemy_drops")) g.cheats.auto_loot_enemy_drops = xcde_cheat_enabled(v);  // [XCDE] GH-368
@@ -1015,6 +1025,7 @@ static bool save() {
     fprintf(f, "skip_launcher = %d\n", g.skip_launcher);
     fprintf(f, "run_speed = %.2f\n", g.run_speed);
     fprintf(f, "run_speed_combat_default = %d\n", g.run_speed_combat_default);  // [XCDE] GitHub #365
+    fprintf(f, "climb_speed = %.2f\n", g.climb_speed);  // [XCDE] GitHub #402
     // [XCDE] Monado II cheats: out-of-range multipliers are written as 1.00x, as the game does (settings_ini.c)
 #define SAVE_CHEAT(name, minimum) fprintf(f, "cheat_" #name " = %d\ncheat_" #name "_percent = %d\n", \
         g.cheats.cheat_##name, xcde_cheat_percent_bound(g.cheats.cheat_##name##_percent, minimum));
@@ -1022,6 +1033,7 @@ static bool save() {
 #undef SAVE_CHEAT
     fprintf(f, "cheat_no_fall_damage = %d\n", g.cheats.cheat_no_fall_damage);
     fprintf(f, "cheat_high_jump = %d\n", g.cheats.cheat_high_jump);  // [XCDE] T276: jump height x8
+    fprintf(f, "cheat_mine_no_delay = %d\n", g.cheats.cheat_mine_no_delay);  // [XCDE] GH-401
     fprintf(f, "cheat_chest_tier = %d\n", g.cheats.cheat_chest_tier);  // [XCDE] GH-392
     fprintf(f, "camera_follow_jump = %d\n", g.cheats.camera_follow_jump);  // [XCDE] T276: camera follows jumps
     fprintf(f, "auto_loot_enemy_drops = %d\n", g.cheats.auto_loot_enemy_drops);  // [XCDE] GH-368
@@ -2934,6 +2946,12 @@ static void tab_cheats() {
     int rsi = g.run_speed >= 1.75f ? 2 : g.run_speed >= 1.25f ? 1 : 0;
     ImGui::SetNextItemWidth(340 * g_scale);
     if (monado_combo(T("Velocidad al correr"), &rsi, TL(rs_ui, 3).p, 3)) g.run_speed = rs_val[rsi];
+    int csi = g.climb_speed >= 1.75f ? 2 : g.climb_speed >= 1.25f ? 1 : 0;  // [XCDE] GH-402
+    ImGui::SetNextItemWidth(340 * g_scale);
+    if (monado_combo(T("Velocidad al escalar"), &csi, TL(rs_ui, 3).p, 3)) g.climb_speed = rs_val[csi];
+    ImGui::SetItemTooltip("%s", T("Multiplica la velocidad al escalar escaleras y lianas. El multiplicador de velocidad al correr no\n"
+                            "afecta a la escalada; el juego sigue resolviendo la escalada y las colisiones.\n"
+                            "También se puede cambiar dentro del juego, en el menú, pestaña Trucos."));
     ImGui::SetItemTooltip("%s", T("Multiplica la velocidad del personaje controlado (también en combate). El juego sigue\n"
                             "resolviendo el suelo y las colisiones; las animaciones mantienen su ritmo original.\n"
                             "También se puede cambiar dentro del juego, en el menú, pestaña Trucos."));

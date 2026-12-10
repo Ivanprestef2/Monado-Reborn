@@ -866,6 +866,95 @@ def _cheats_chest_tier(gen, addr):
 PATCHES[0x70003fb168] = CallPatch(0x97f332e6, _cheats_chest_tier, 'GH-392',
                                   'bl f_70000c7d00 - optional forced silver/gold enemy chest')
 
+# GH-223 (runtime/hle/cheats_options.c): the rest of the #392/#223 cheat request that GH-392 did not cover.
+# Valuables are item type 12 (ITM_valuablelist, 240 rows). They are granted through the generic add-item-by-id
+# f_70000afaf0, whose stackable branch (types 10..13: collectibles, materials, valuables, arts books) is reached
+# at 0x70000afc9c with the looked-up type in w25 and the requested count in w23; the guest caps the stack at 99
+# right after. Scaling the count there by type keeps the GH-392 hooks (collection points, enemy-chest materials)
+# single-applied and leaves arts books native.
+CHEATS_VALUABLE_CONTEXT = {
+    0x70000afc48: 0x540002a0,  # b.eq stackable branch (type mask 0x208 miss)
+    0x70000afcb0: 0x97ffa9f4,  # bl f_700009a480: find bag slot by type+id
+    0x70000afcb4: 0xb40004e0,  # cbz x0: no slot
+}
+
+
+def _cheats_valuables(gen, addr):
+    _checked(CHEATS_VALUABLE_CONTEXT, 'GH-223 valuable')(gen)
+    return (_plain(gen, addr) + ' { extern uint32_t xcde_cheats_valuables_count(uint32_t, uint32_t); '
+            'c->x[23] = xcde_cheats_valuables_count((uint32_t)c->x[25], (uint32_t)c->x[23]); }')
+
+
+PATCHES[0x70000afc9c] = LocalOpPatch(0xaa1a03e0, _cheats_valuables, 'GH-223',
+                                     'mov x0, x26 - optional valuables (item type 12) count in the generic add item')
+
+# Time Attack (trial) Noponstones: the result sequence (f_70003df6e0) computes this run's award in w21 from the
+# trial_reward RankNNC columns (through f_70001a05a0, plus a rank-3/4 bonus on a dice roll), then adds it to the
+# stored balance through f_70001a0f00/f_70001a0f30 with the native 999999999 cap. The three paths merge at
+# 0x70003df4f8, right before that add, so scaling w21 there applies the multiplier exactly once (the result
+# screen, the balance and the stage-record compare all see the scaled award).
+CHEATS_NOPONSTONE_CONTEXT = {
+    0x70003df4ec: 0x0b150015,  # add w21, w0, w21: bonus NC included
+    0x70003df4f4: 0x2a1603f7,  # mov w23, w22: no-bonus path flag
+    0x70003df4fc: 0x97f70681,  # bl f_70001a0f00: get noponja_num (stone balance)
+}
+
+
+def _cheats_noponstones(gen, addr):
+    _checked(CHEATS_NOPONSTONE_CONTEXT, 'GH-223 noponstone')(gen)
+    return (_plain(gen, addr) + ' { extern uint32_t xcde_cheats_noponstones(uint32_t); '
+            'c->x[21] = xcde_cheats_noponstones((uint32_t)c->x[21]); }')
+
+
+PATCHES[0x70003df4f8] = LocalOpPatch(0x910003e0, _cheats_noponstones, 'GH-223',
+                                     'mov x0, sp - optional Time Attack Noponstone award before the balance add')
+
+# GH-401 (runtime/hle/cheats_options.c): a mined crystal deposit (GimmickMapMineUpdater entry) is restored by its
+# per-entry update f_7000122a40, which counts the float timer at entry+0x50 down by dt and re-shows the deposit
+# (and refreshes the examine prompt) at zero; on a mine the timer is set to 1.0s. Replacing the subtract with
+# the helper expires any positive remainder at once when the cheat is on, so deposits can be mined again with
+# no cooldown; the mining action itself and the depleted/reset_time path are unchanged.
+CHEATS_MINE_CONTEXT = {
+    0x7000122a44: 0xbd400900,  # ldr s0, [x8, #8]: frame dt
+    0x7000122a48: 0xbd405001,  # ldr s1, [x0, #0x50]: cooldown timer
+    0x7000122a50: 0x1e202008,  # fcmp s0, #0.0
+    0x7000122a54: 0xbd005000,  # str s0, [x0, #0x50]
+}
+
+
+def _cheats_mine_timer(gen, addr):
+    _checked(CHEATS_MINE_CONTEXT, 'GH-401 crystal deposit cooldown')(gen)
+    return ('{ extern uint32_t xcde_cheats_mine_timer(uint32_t, uint32_t); '
+            'c->v[0] = xcde_cheats_mine_timer((uint32_t)c->v[1], (uint32_t)c->v[0]); }')
+
+
+PATCHES[0x7000122a4c] = LocalOpPatch(0x1e203820, _cheats_mine_timer, 'GH-401',
+                                     'fsub s0, s1, s0 - optional crystal deposit cooldown expiry')
+
+# GH-402 (runtime/hle/party.c): the climb speed values the state stores and passes to f_700045e140 only size
+# its velocity-approach headroom and animation vector -- scaling them pushes the character into the vine
+# without speeding the climb. The velocity the dispatcher sweep integrates instead comes from the helper's
+# final velocity magnitude s2 at the convergence 0x700045efc8 (2 * clamped input factor; 2.0 while
+# climbing): the fmul at 0x700045eff0 applies it to the unit direction and the result is stored to the
+# slot-2 component velocity (+0x130). Scaling s2 when the caller is the climb state update (identified in
+# the helper by the saved return address) speeds the climb proportionally, both directions. The horizontal
+# run-speed multiply in f_70004463b0 never applies to climbing.
+CHEATS_CLIMB_VEL_CONTEXT = {
+    0x700045efc4: 0x1e292922,  # fadd s2, s9, s9: velocity magnitude = 2 * factor (fallthrough path)
+    0x700045efcc: 0x4eb21e43,  # mov v3.16b, v18.16b: unit direction
+    0x700045efd0: 0xb9400a89,  # ldr w9, [x20, #8]
+}
+
+
+def _cheats_climb_vel(gen, addr):
+    _checked(CHEATS_CLIMB_VEL_CONTEXT, 'GH-402 climb velocity')(gen)
+    return ('{ extern void xcde_climb_scale_vel(Cpu *c); '
+            'c->x[22] = (uint64_t)((uint32_t)(((sa32 *)&c->v[18])[2])); xcde_climb_scale_vel(c); }')
+
+
+PATCHES[0x700045efc8] = LocalOpPatch(0x0e143e56, _cheats_climb_vel, 'GH-402',
+                                     'mov w22, v18.s[2] - optional climbing velocity magnitude scale')
+
 # LINUX-072 (runtime/hle/cheats_combat.c): scale positive native event-9 HP loss once, after the native source/target
 # lookup. Normal and linked damage dispatch keep their own immunity / presentation.
 for _site, (_word, _helper) in {0x700049eabc: (0xb0003788, 'cheats_combat_hit'),
