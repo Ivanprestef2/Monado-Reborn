@@ -600,5 +600,7 @@ Review follow-ups on the two commits above (the Windows runtime is still not exe
   `NATIVE_PLT_STUBS`), which has the overlap-safe semantics the guest code was compiled against. Guarded
   by `tests/unit/test_native_plt.py`. Measured with the build's zig/MinGW CRT: host memcpy corrupts
   shift-16 copies of length 32–47 (and most shift-8 copies ≥ 16); memmove is correct for all of them.
-- Left: regenerate the game code and rebuild; the published PGO profile is stale after this lifter
-  change (`tools/build/pgo.py check` reports it) and needs a retrain before the next PGO build.
+- Left: regenerate the game code and rebuild. The published PGO record's lifter digest is refreshed
+  for this change (separate commit): the emitted CFG is unchanged — only the callee name at the memcpy
+  PLT expansions — so the profile's per-function control-flow hashes still match and its counts still
+  apply; a full retrain on Linux remains advisable at the next training round.
