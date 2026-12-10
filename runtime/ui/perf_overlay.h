@@ -54,10 +54,12 @@ static uint32_t perf_hist_head, perf_hist_n;
 static uint64_t perf_last_tick_ns, perf_ticks;
 static int perf_game_w, perf_game_h;
 
+static bool perf_skip_next;
 static void perf_frame_tick(uint64_t now) {
     if (perf_last_tick_ns && now > perf_last_tick_ns) {
         uint64_t d = now - perf_last_tick_ns;
-        if (d < 2000000000ull) {  // (longer: a loading pause / breakpoint, not a frame worth graphing)
+        if (perf_skip_next) perf_skip_next = false;  // (first frame after a suspension resume: parked clocks)
+        else if (d < 2000000000ull) {  // (longer: a loading pause / breakpoint, not a frame worth graphing)
             perf_hist[perf_hist_head] = (float)(d / 1e6);
             perf_hist_head = (perf_hist_head + 1) % PERF_HIST;
             if (perf_hist_n < PERF_HIST) perf_hist_n++;
@@ -66,6 +68,9 @@ static void perf_frame_tick(uint64_t now) {
     perf_last_tick_ns = now;
     perf_ticks++;
 }
+// [XCDE] GH-406: re-anchor at a suspension resume, so neither the suspended wall-time nor the first
+// resumed frame (parked clocks / descheduled thread) is pushed into the history as a spike.
+static void perf_frame_reset(uint64_t now) { perf_last_tick_ns = now; perf_skip_next = true; }
 static float perf_hist_at(uint32_t back) { return perf_hist[(perf_hist_head + PERF_HIST - 1 - back) % PERF_HIST]; }
 
 // Values shown, refreshed twice a second (numbers that change every frame cannot be read).

@@ -283,6 +283,26 @@ int main(int argc, char **argv) {
     assert(g_settings.fullscreen_mode == FULLSCREEN_EXCLUSIVE && g_settings.display_index == 2);
     assert(!strcmp(g_settings.audio_device, "HDMI 5.1 AVR"));
     assert(g_settings.mute_unfocused && g_settings.bg_fps == 30);
+    // [XCDE] GH-406: bg_fps = BG_FPS_PAUSED (-1) round-trips, and the "pause" token / junk values parse as it / off
+    g_settings.bg_fps = BG_FPS_PAUSED; settings_save();
+    f = fopen(argv[1], "r"); assert(f);
+    fseek(f, 0, SEEK_END);
+    long fsz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *saved = malloc((size_t)fsz + 1); assert(saved);
+    size_t got = fread(saved, 1, (size_t)fsz, f); fclose(f);  // text mode: CRLF collapses, so got <= fsz
+    assert(got > 0);
+    saved[got] = 0;
+    assert(strstr(saved, "bg_fps = -1\n"));
+    free(saved);
+    g_settings.bg_fps = 15; settings_load();
+    assert(g_settings.bg_fps == BG_FPS_PAUSED);
+    f = fopen(argv[1], "a"); assert(f); fputs("bg_fps = pause\n", f); fclose(f);
+    g_settings.bg_fps = 30; settings_load();
+    assert(g_settings.bg_fps == BG_FPS_PAUSED);
+    f = fopen(argv[1], "a"); assert(f); fputs("bg_fps = 99\n", f); fclose(f);
+    g_settings.bg_fps = BG_FPS_PAUSED; settings_load();
+    assert(g_settings.bg_fps == BG_FPS_OFF);
     assert(g_settings.hotkey_menu == XCDE_KEY_INSERT && !g_settings.menu_pad_combo);
     assert(g_settings.hotkey_party == XCDE_KEY_F3 && g_settings.hotkey_screenshot == XCDE_KEY_PRINTSCREEN);
     assert(g_settings.hotkey_hud_config == XCDE_KEY_F8);

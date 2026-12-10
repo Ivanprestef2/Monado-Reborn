@@ -353,7 +353,7 @@ void settings_load(void) {
         else if (!strcmp(k, "audio_channels")) g_settings.audio_channels = audio_out_parse(v);  // [XCDE]
         else if (!strcmp(k, "audio_device")) snprintf(g_settings.audio_device, sizeof g_settings.audio_device, "%s", v);
         else if (!strcmp(k, "mute_unfocused")) g_settings.mute_unfocused = atoi(v) != 0;
-        else if (!strcmp(k, "bg_fps")) { int b = atoi(v); g_settings.bg_fps = (b == 15 || b == 30) ? b : 0; }
+        else if (!strcmp(k, "bg_fps")) g_settings.bg_fps = xcde_bg_fps_parse(v);  // [XCDE] GH-406: 0 / 15 / 30, or -1 / pause = BG_FPS_PAUSED
         else if (!strcmp(k, "hotkey_menu")) g_settings.hotkey_menu = xcde_hotkey_parse(v, XCDE_KEY_F1, false);
         else if (!strcmp(k, "menu_pad_combo")) g_settings.menu_pad_combo = atoi(v) != 0;
         else if (!strcmp(k, "hotkey_party")) g_settings.hotkey_party = xcde_hotkey_parse(v, XCDE_KEY_F2, true);
