@@ -474,11 +474,12 @@
     {
       "id": "bg_fps", "label": "Frame rate in the background",
       "group": "Frame rate",
-      "help": "Caps the frame rate while the game window is not in front, to save power.",
+      "help": "Caps the frame rate while the game window is not in front, or pauses the game entirely (simulation, rendering and audio stop) until it regains focus, to save power.",
       "choices": [
         { "label": "Uncapped", "set": { "bg_fps": "0" } },
         { "label": "15", "set": { "bg_fps": "15" } },
-        { "label": "30", "set": { "bg_fps": "30" } }
+        { "label": "30", "set": { "bg_fps": "30" } },
+        { "label": "Paused", "set": { "bg_fps": "-1" } }
       ],
       "defaults": { "bg_fps": "15" }
     },

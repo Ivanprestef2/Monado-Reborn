@@ -38,7 +38,7 @@ copy, prepares the shaders (a tick on its setup screen) and puts Monado's settin
   reflections, bloom...).
 - **HDR:** on / off, peak brightness, paper white and menu brightness (tone mapper, gamma and saturation under
   advanced options).
-- **Frame rate and overlay:** FPS target, V-Sync, cutscene frame rate, frame limiter, background FPS cap, and the
+- **Frame rate and overlay:** FPS target, V-Sync, cutscene frame rate, frame limiter, background FPS cap or pause-when-unfocused, and the
   performance overlay's style, corner and size.
 - **Audio and language:** volume, 5.1 / stereo output, mute in the background, video sound, game language.
 - **Controls:** button prompts, vibration, stick dead zone, mouse camera and sensitivity, and keyboard and mouse
@@ -63,7 +63,7 @@ Monado-Reborn builds on the original Monado project with major graphics, perform
 - **Ultrawide & multi-monitor support:** Native **21:9**, **32:9**, and **48:9 super-ultrawide** aspect ratios with adjustable HUD scaling, display/monitor selection, and borderless or exclusive fullscreen. In **HUD Scaling** (F3 by default), set **HUD placement → Screen edges** to move side HUD, notifications, and side battle widgets outward on ultrawide.
 
 ### Performance & Frame Pacing
-- **Unlocked FPS & smooth frame pacing:** Play at custom FPS targets (15–1000 FPS or unlimited) with **FPS-unlocked cutscenes**, present-aligned frame pacing, an **RTSS/MangoHud-style early FPS limiter**, and optional unfocused background FPS caps.
+- **Unlocked FPS & smooth frame pacing:** Play at custom FPS targets (15–1000 FPS or unlimited) with **FPS-unlocked cutscenes**, present-aligned frame pacing, an **RTSS/MangoHud-style early FPS limiter**, and optional unfocused background FPS caps — or pause the game entirely (simulation, rendering and audio) while its window is out of focus.
 - **Broad hardware scalability:** Tuned for strong performance across a wide range of hardware—from integrated GPUs and handhelds to high-end desktops—backed by a persistent SPIR-V shader cache and GPU pipeline policy (with AMD/Intel refinements) to eliminate gameplay stutter.
 
 ### Audio

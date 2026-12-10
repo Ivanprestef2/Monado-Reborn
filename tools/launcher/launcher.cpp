@@ -309,7 +309,7 @@ struct Cfg {
     bool show_fps = false;
     int fps = 30;           // target FPS (15..1000, 0 = unlimited)
     int fps_limiter = FPS_LIMITER_DEFAULT;  // [XCDE] default (game) or early (RTSS / MangoHud style)
-    int bg_fps = 15;        // [XCDE] background FPS cap when unfocused: 0 = off, 15 (default), 30
+    int bg_fps = 15;        // [XCDE] GH-406 background behaviour when unfocused: 0 = off, 15 (default) / 30 cap, BG_FPS_PAUSED (-1) = suspend
     int volume = 100;
     int audio_channels = AUDIO_OUT_AUTO;  // [XCDE] AUDIO_OUT_*: auto / stereo / 5.1
     char audio_device[128] = "";  // [XCDE] SDL3 playback device name (empty = system default)
@@ -911,7 +911,7 @@ static void load() {
         else if (!strcmp(k, "effects_off")) g.effects_off=(unsigned)strtoul(v,nullptr,10)&31u;
         else if (!strcmp(k, "fps")) g.fps = xcde_fps_parse(v);
         else if (!strcmp(k, "fps_limiter")) g.fps_limiter = xcde_fps_limiter_parse(v);
-        else if (!strcmp(k, "bg_fps")) { int b = atoi(v); g.bg_fps = (b == 15 || b == 30) ? b : 0; }
+        else if (!strcmp(k, "bg_fps")) g.bg_fps = xcde_bg_fps_parse(v);  // [XCDE] GH-406: 0 / 15 / 30, or -1 / pause = BG_FPS_PAUSED
         else if (!strcmp(k, "volume")) g.volume = atoi(v);
         else if (!strcmp(k, "audio_channels")) g.audio_channels = audio_out_parse(v);
         else if (!strcmp(k, "audio_device")) snprintf(g.audio_device, sizeof g.audio_device, "%s", v);
@@ -2743,15 +2743,15 @@ static void tab_graphics() {
                           "30 estables: las cinemáticas van a 30 parejos como en Switch (con V-Sync en un monitor\n"
                           "de 60 Hz cada imagen dura exactamente dos refrescos).\n"
                           "Con 'Generación de frames solo en cinemáticas' también van a 30, con generación encima."));
-    {   // [XCDE] Background FPS cap when unfocused
-        const char *bg_en[] = {"Off (uncapped)", "15 FPS", "30 FPS"};
-        const char *bg_es[] = {"Desactivado", "15 FPS", "30 FPS"};
-        int bi = g.bg_fps == 15 ? 1 : g.bg_fps == 30 ? 2 : 0;
+    {   // [XCDE] Background FPS cap when unfocused; GH-406 adds Paused (suspends the game entirely)
+        const char *bg_en[] = {"Off (uncapped)", "15 FPS", "30 FPS", "Paused"};
+        const char *bg_es[] = {"Desactivado", "15 FPS", "30 FPS", "Pausado"};
+        int bi = xcde_bg_fps_index(g.bg_fps);
         ImGui::SetNextItemWidth(260 * g_scale);
-        if (monado_combo(g.ui_lang ? "Background FPS limit" : "Límite de FPS en segundo plano", &bi, g.ui_lang ? bg_en : bg_es, 3))
-            g.bg_fps = bi == 1 ? 15 : bi == 2 ? 30 : 0;
-        ImGui::SetItemTooltip("%s", g.ui_lang ? "Caps frame rate while the window is unfocused to reduce GPU/CPU load."
-                                              : "Limita los FPS cuando la ventana está en segundo plano para reducir la carga.");
+        if (monado_combo(g.ui_lang ? "Background FPS limit" : "Límite de FPS en segundo plano", &bi, g.ui_lang ? bg_en : bg_es, BG_FPS_CHOICE_COUNT))
+            g.bg_fps = xcde_bg_fps_from_index(bi);
+        ImGui::SetItemTooltip("%s", g.ui_lang ? "While the window is unfocused, cap the frame rate -- or pause the game entirely (simulation, rendering and audio stop) until it regains focus, to save CPU/GPU."
+                                              : "Sin foco: limita los FPS, o pausa el juego por completo (se detienen la simulación, el renderizado y el audio) hasta recuperar el foco, para ahorrar CPU/GPU.");
     }
     editable=quality_settings();
     if (g.quality_preset==preset_before && !xcde_quality_equal(before,xcde_quality_current(&editable))) g.quality_preset=QUALITY_CUSTOM;

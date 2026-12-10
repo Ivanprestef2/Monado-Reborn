@@ -95,7 +95,16 @@ static std::string fc_match_font(const char *pattern) {
 
 static XcdeFpsMeter fps_meter;
 #include "perf_overlay.h"
-extern "C" void menu_fps_tick(uint64_t now_ns) { xcde_fps_tick(&fps_meter, now_ns); perf_frame_tick(now_ns); }
+// [XCDE] GH-406: set by the limiter thread when a background suspension ends (framepace.c bg_pause_wait);
+// consumed on the render thread by the next tick, so the overlay meters re-anchor at the resume instead of
+// counting the suspended wall-time as one giant frame (a spike on every unpause, especially under 2 s).
+static std::atomic<bool> perf_reset_pending{false};
+extern "C" void menu_fps_suspend_resumed(void) { perf_reset_pending.store(true); }
+extern "C" void menu_fps_tick(uint64_t now_ns) {
+    if (perf_reset_pending.exchange(false)) { xcde_fps_meter_reset(&fps_meter, now_ns); perf_frame_reset(now_ns); }
+    xcde_fps_tick(&fps_meter, now_ns);
+    perf_frame_tick(now_ns);
+}
 extern "C" void menu_frame_info(uint32_t w, uint32_t h) { perf_game_w = (int)w; perf_game_h = (int)h; }
 static std::mutex q_lock;
 struct QueuedEvent { SDL_Event e; SDL_Keymod mods; char text[64]; };
@@ -1441,14 +1450,14 @@ static void ui(void) {
             ImGui::SetItemTooltip("%s", en
                 ? "Starts the game directly on launch instead of opening the launcher.\nUntick and click Save settings to show the launcher again on the next launch."
                 : "Inicia el juego directamente al abrir en lugar de mostrar el launcher.\nDesmárcalo y pulsa Guardar ajustes para volver a mostrar el launcher en el próximo inicio.");
-            {   // [XCDE] Background FPS cap when unfocused
-                const char *bg_en[] = {"Off (uncapped)", "15 FPS", "30 FPS"};
-                const char *bg_es[] = {"Desactivado", "15 FPS", "30 FPS"};
-                int bi = g_settings.bg_fps == 15 ? 1 : g_settings.bg_fps == 30 ? 2 : 0;
-                if (overlay_choices(en ? "Background FPS limit" : "Límite de FPS en segundo plano", &bi, en ? bg_en : bg_es, 3))
-                    g_settings.bg_fps = bi == 1 ? 15 : bi == 2 ? 30 : 0;
-                ImGui::SetItemTooltip("%s", en ? "Caps frame rate while the window is unfocused to reduce GPU/CPU load."
-                                               : "Limita los FPS cuando la ventana está en segundo plano para reducir la carga.");
+            {   // [XCDE] Background FPS cap when unfocused; GH-406 adds Paused (suspends the game entirely)
+                const char *bg_en[] = {"Off (uncapped)", "15 FPS", "30 FPS", "Paused"};
+                const char *bg_es[] = {"Desactivado", "15 FPS", "30 FPS", "Pausado"};
+                int bi = xcde_bg_fps_index(g_settings.bg_fps);
+                if (overlay_choices(en ? "Background FPS limit" : "Límite de FPS en segundo plano", &bi, en ? bg_en : bg_es, BG_FPS_CHOICE_COUNT))
+                    g_settings.bg_fps = xcde_bg_fps_from_index(bi);
+                ImGui::SetItemTooltip("%s", en ? "While the window is unfocused, cap the frame rate -- or pause the game entirely (simulation, rendering and audio stop) until it regains focus, to save CPU/GPU."
+                                               : "Sin foco: limita los FPS, o pausa el juego por completo (se detienen la simulación, el renderizado y el audio) hasta recuperar el foco, para ahorrar CPU/GPU.");
             }
             {   // [XCDE] Cutscenes FPS mode (parity with launcher)
                 const char *cut_en[] = {"Same as game", "Steady 30 FPS (like Switch)", "30 FPS + Frame Gen (restart)"};
