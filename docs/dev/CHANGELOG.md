@@ -584,3 +584,21 @@ Review follow-ups on the two commits above (the Windows runtime is still not exe
 - Added local caption catalog generation and native speaker cards for matched Japanese gameplay dialogue.
 - Select one of the nine supported caption locales at startup and wrap CJK text at UTF-8 character boundaries.
 - Proposed a narrow Article I exception to ship project-authored subtitle catalogs and their match metadata by default (ADR 0014).
+
+## 2026-12-10 - crash on field entry: guest memcpy must not be the host memcpy
+
+- A new-game session died about 25 s after entering the field (`FATAL: no function at 71`, guest lr
+  `f_70004c03bc`): the scene-graph update broadcast a message to SpawnManager, whose slot erase
+  (`f_70004c0270`, mm_mtl vector + intrusive list) called vtable slot 1 of an entry whose list node was
+  already self-linked — the same entry destroyed twice, the second time on freed memory.
+- Cause: `mm_mtl` vector erase shifts elements left through the guest `memcpy` PLT
+  (`f_70004c0368: bl 0x70008b6b48`, dest = src − 16). The SDK memcpy copies forward in order, so that
+  overlap is safe on Switch; the native-PLT replacement (Dec 7) emitted the host `memcpy`, and MinGW's
+  corrupts exactly that shape (32-byte copy shifted by 16 duplicates the last element instead of
+  shifting), leaving `[last, last]` in the vector for the erase loop to destroy twice.
+- Fix: the guest `memcpy` native PLT stub now emits `memmove` (`tools/lifter/gen.py`,
+  `NATIVE_PLT_STUBS`), which has the overlap-safe semantics the guest code was compiled against. Guarded
+  by `tests/unit/test_native_plt.py`. Measured with the build's zig/MinGW CRT: host memcpy corrupts
+  shift-16 copies of length 32–47 (and most shift-8 copies ≥ 16); memmove is correct for all of them.
+- Left: regenerate the game code and rebuild; the published PGO profile is stale after this lifter
+  change (`tools/build/pgo.py check` reports it) and needs a retrain before the next PGO build.

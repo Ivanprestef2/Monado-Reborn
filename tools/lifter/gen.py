@@ -57,10 +57,15 @@ FAST_MUTEX_STUBS = {
     '_ZN2nn2os6detail36InternalCriticalSectionImplByHorizon5LeaveEv': ('rt_fast_cs_leave', '_ZN2nn2os6detail36InternalCriticalSectionImplByHorizon5LeaveEv'),
 }
 # Pure native libc/no-op/math PLT stubs: sym -> (inline_stmt, fast_fp_only, is_noop)
+# The guest 'memcpy' is the SDK's forward-order copy, and mm_mtl containers rely on it for overlapping
+# shifts (vector erase: dest = src - element_size). Host memcpy may copy in any order: MinGW's corrupts
+# a 32-byte copy shifted by 16 (the last element is duplicated instead of the middle one), which made
+# SpawnManager's erase destroy the same entry twice (crash `no function at 71` on field entry).
+# memmove has the overlap-safe semantics the guest code was compiled against, so guest memcpy maps to it.
 NATIVE_PLT_STUBS = {
     'strcmp': ('c->x[0] = (uint64_t)(uint32_t)strcmp((const char *)(uintptr_t)c->x[0], (const char *)(uintptr_t)c->x[1]);', False, False),
     'strcpy': ('strcpy((char *)(uintptr_t)c->x[0], (const char *)(uintptr_t)c->x[1]);', False, False),
-    'memcpy': ('memcpy((void *)(uintptr_t)c->x[0], (const void *)(uintptr_t)c->x[1], (size_t)c->x[2]);', False, False),
+    'memcpy': ('memmove((void *)(uintptr_t)c->x[0], (const void *)(uintptr_t)c->x[1], (size_t)c->x[2]);', False, False),
     'memmove': ('memmove((void *)(uintptr_t)c->x[0], (const void *)(uintptr_t)c->x[1], (size_t)c->x[2]);', False, False),
     'memset': ('memset((void *)(uintptr_t)c->x[0], (int)(uint8_t)c->x[1], (size_t)c->x[2]);', False, False),
     'strlen': ('c->x[0] = (uint64_t)strlen((const char *)(uintptr_t)c->x[0]);', False, False),
