@@ -25,13 +25,16 @@ Each one starts off. Changes apply at once during play; **Apply** writes them to
 | Arts Coins gained | `cheat_arts_coins`, `cheat_arts_coins_percent` | Future Connected only: scales Arts Coin gains. The 99 cap still applies. |
 | Collectibles per pickup | `cheat_collectibles`, `cheat_collectibles_percent` | Items received from each collection point (natively 1). Stacks still stop at 99. |
 | Enemy chest materials | `cheat_materials`, `cheat_materials_percent` | Items from each enemy chest material roll (natively 1). Drop chances, the quest material boost and the 99 stack cap are unchanged. |
+| Valuables gained | `cheat_valuables`, `cheat_valuables_percent` | Valuables received (quest items, ether cylinders, trade goods), scaled where the game adds them to the bag. Whole items only; the 99 stack cap is unchanged. |
+| Time Attack Noponstones gained | `cheat_noponstones`, `cheat_noponstones_percent` | Noponstones for a cleared Time Attack stage, including the rank bonus. The game's balance cap still applies. |
 | Collectible pickup range | `cheat_collect_range`, `cheat_collect_range_percent` | Multiplies the distance (natively 2.3) from which a collection point is picked up. |
 | Enemy chests | `cheat_chest_tier` (0 = the game's roll, 1 = always silver, 2 = always gold) | Replaces the tier of every chest a defeated enemy drops. Enemies that drop no chest still drop none. |
 | No fall damage | `cheat_no_fall_damage` | Ordinary landing damage for party characters is skipped. Forced or scripted deaths still happen. |
+| No crystal mining delay | `cheat_mine_no_delay` | Crystal deposits (ether/gem mines) can be mined again as soon as the mining action ends, instead of after the game's 1-second cooldown. The mining action, the crystals obtained and the respawn after depletion are unchanged. |
 | High jump | `cheat_high_jump` | Jump height x8, the community "jump x8" code adapted to the 2.0.0 main. The game still computes the impulse, resolves collisions and lands the character. |
 | Camera follows jumps | `camera_follow_jump` | Raises the field camera's vertical look target with the controlled character's jump, so an 8x jump stays in view. The game still computes the camera position, pitch, collisions and cutscenes. |
 
-Multipliers are percentages: 100 = 1.00x, from 0 to 2000 (enemy health from 10; quest material drops, party affinity, coins, collectibles, materials and pickup range from 100). Anything malformed reads as 1x.
+Multipliers are percentages: 100 = 1.00x, from 0 to 2000 (enemy health from 10; quest material drops, party affinity, coins, collectibles, materials, valuables, Noponstones and pickup range from 100). Anything malformed reads as 1x.
 Counts of whole items and coins round down (1.5x of one item is still one). EXP, AP, SP, gold, affinity, coins and items
 already earned stay in the save after a cheat is turned off. Damage over time and separate
 status-effect paths are not covered.
@@ -53,6 +56,9 @@ For quest materials it logs only rolls in the range where the multiplier could c
 slot, original and effective rates, and the game's `needed` result.
 
 Monado II's movement-speed cheat was not ported: this recomp already has its own run speed (T270, F1 → Cheats).
+The run speed multiplier does not affect climbing (ladders and vines use their own speed in the game), so
+**Climbing speed** (`climb_speed`, F1 → Cheats or the launcher) scales that separately: Normal / Fast (1.5x) /
+Very fast (2x), like run speed. The game still resolves the climb and its collisions.
 
 ## Exit to desktop
 

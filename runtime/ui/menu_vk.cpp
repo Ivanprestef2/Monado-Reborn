@@ -505,7 +505,7 @@ static const char *const k_en[][2] = {
     {"Mostrar FPS en la barra de título", "Show FPS in the title bar"}, {"Velocidad", "Speed"}, {"30 (como en Switch)", "30 (like Switch)"},
     {"Sin límite", "Unlímited"}, {"FPS (al reiniciar)", "FPS (after a restart)"}, {"V-Sync (con 30 / 60 FPS)", "V-Sync (at 30 / 60 FPS)"},
     {"Volumen", "Volume"}, {"Audio de los vídeos (al reiniciar)", "Video sound (after a restart)"},
-    {"Velocidad al correr", "Run speed"}, {"Normal (x1)", "Normal (x1)"}, {"Rápida (x1.5)", "Fast (x1.5)"},
+    {"Velocidad al correr", "Run speed"}, {"Velocidad al escalar", "Climbing speed"}, {"Normal (x1)", "Normal (x1)"}, {"Rápida (x1.5)", "Fast (x1.5)"},
     {"Muy rápida (x2)", "Very fast (x2)"}, {"Controles", "Controls"}, {"Trucos", "Cheats"},
     {"La asignación de teclas y botones se cambia en el launcher (Play Monado.bat), pestaña Controles.",
      "Keys and buttons are remapped in the launcher, Controls tab."},
@@ -1357,6 +1357,11 @@ static void ui(void) {
             ImGui::SetItemTooltip("%s", g_settings.ui_lang
                 ? "Multiplies the controlled character's movement speed (in battle too). The game still resolves the ground and collisions."
                 : "Multiplica la velocidad del personaje controlado (también en combate). El juego sigue resolviendo el suelo y las colisiones.");
+            int csi = g_settings.climb_speed >= 1.75f ? 2 : g_settings.climb_speed >= 1.25f ? 1 : 0;  // [XCDE] GH-402
+            if (overlay_choices(T("Velocidad al escalar"), &csi, TL(rs_ui, 3).p, 3)) g_settings.climb_speed = rs_val[csi];
+            ImGui::SetItemTooltip("%s", g_settings.ui_lang
+                ? "Multiplies ladder-climbing speed. The run speed multiplier does not affect climbing; the game still resolves the climb and collisions."
+                : "Multiplica la velocidad al escalar escaleras y lianas. El multiplicador de velocidad al correr no afecta a la escalada; el juego sigue resolviendo la escalada y las colisiones.");
             ImGui::BeginDisabled(g_settings.run_speed <= 1.0f);
             overlay_checkbox(en ? "Default speed during combat" : "Velocidad normal en combate", &g_settings.run_speed_combat_default);
             ImGui::SetItemTooltip("%s", en

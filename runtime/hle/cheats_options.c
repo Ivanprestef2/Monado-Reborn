@@ -11,11 +11,11 @@ static _Atomic int enemy_health_percent = 100;
 static _Atomic bool auto_loot_enemy_drops = false;
 static _Atomic bool suppress_loot_notifications = false;
 static _Atomic bool overflow_inventory_stash = false;
-static XcdeCheats request = {.percent = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100}};
-_Static_assert(XCDE_CHEAT_COUNT == 14, "list every multiplier's 1x default above and in xcde_cheats_publish");
+static XcdeCheats request = {.percent = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100}};
+_Static_assert(XCDE_CHEAT_COUNT == 16, "list every multiplier's 1x default above and in xcde_cheats_publish");
 
 void xcde_cheats_publish(const Settings *settings) {
-    XcdeCheats next = {.percent = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100}};
+    XcdeCheats next = {.percent = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100}};
     if (settings) {
 #define COPY(kind, name) next.enabled[kind] = settings->cheat_##name; \
     next.percent[kind] = xcde_cheat_percent_bound(settings->cheat_##name##_percent, xcde_cheats_minimum_percent(kind));
@@ -33,8 +33,11 @@ void xcde_cheats_publish(const Settings *settings) {
         COPY(XCDE_CHEAT_COLLECT_RANGE, collect_range)
         COPY(XCDE_CHEAT_AFFINITY_COINS, affinity_coins)
         COPY(XCDE_CHEAT_ARTS_COINS, arts_coins)
+        COPY(XCDE_CHEAT_VALUABLES, valuables)  // [XCDE] GH-223
+        COPY(XCDE_CHEAT_NOPONSTONES, noponstones)
 #undef COPY
         next.no_fall_damage = settings->cheat_no_fall_damage;
+        next.mine_no_delay = settings->cheat_mine_no_delay;  // [XCDE] GH-401
         next.high_jump = settings->cheat_high_jump;  // [XCDE] T276
         next.auto_loot_enemy_drops = settings->auto_loot_enemy_drops;  // [XCDE] GH-368
         next.suppress_loot_notifications = settings->suppress_loot_notifications;  // [XCDE] GH-368
@@ -137,6 +140,39 @@ uint32_t xcde_cheats_affinity_coins(uint32_t gain) {
 
 uint32_t xcde_cheats_arts_coins(uint32_t gain) {
     return scaled_gain(XCDE_CHEAT_ARTS_COINS, gain, 99, "arts coins");
+}
+
+// [XCDE] GH-223: valuables are item type 12 (ITM_valuablelist) in the generic add-item function f_70000afaf0; its
+// stackable branch handles types 10..13, so only type 12 is scaled here (collectibles and enemy-chest materials
+// keep their GH-392 hooks, arts books stay native). The guest still caps the stack at 99 after this.
+uint32_t xcde_cheats_valuables_count(uint32_t type, uint32_t count) {
+    if (type != 12) return count;
+    return scaled_gain(XCDE_CHEAT_VALUABLES, count, 99, "valuables");
+}
+
+uint32_t xcde_cheats_noponstones(uint32_t gain) {
+    // The trial result screen adds this to the balance with its own 999999999 cap (f_70001a0f30 store).
+    return scaled_gain(XCDE_CHEAT_NOPONSTONES, gain, 999999999u, "noponstones");
+}
+
+// [XCDE] GH-401: a mined crystal deposit stays unavailable for a native 1.0s cooldown (the entry timer at +0x50,
+// decremented by dt in f_7000122a40; the deposit is restored when it reaches zero). With the cheat on, any
+// positive remainder expires on the next decrement, so the deposit can be mined again at once.
+uint32_t xcde_cheats_mine_timer(uint32_t timer, uint32_t dt) {
+    float remaining, step;
+    memcpy(&remaining, &timer, sizeof remaining);
+    memcpy(&step, &dt, sizeof step);
+    float next = remaining - step;
+    if (next > 0.0f) {
+        const XcdeCheats options = xcde_cheats_snapshot();
+        if (options.mine_no_delay) {
+            next = 0.0f;
+            if (getenv("XCDE_CHEAT_TRACE")) rt_logf("[cheats] crystal deposit cooldown skipped (%f s left)\n", (double)remaining);
+        }
+    }
+    uint32_t bits;
+    memcpy(&bits, &next, sizeof bits);
+    return bits;
 }
 
 uint32_t xcde_cheats_chest_tier(uint32_t rank) {

@@ -22,14 +22,15 @@ const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English"
                                                    "Chinese", "Korean", "Dutch", "Portuguese", "Russian",
                                                    "Chinese (Simplified)", "Chinese (Traditional)"};
 int g_upscaler_auto_choice = UPSCALE_FSR1;
-Settings g_settings = {.fps = 30, .fps_overlay = true, .upscaler_auto = true, .volume = 1.0f, .bg_fps = 15, .display_index = -1, .hotkey_menu = XCDE_KEY_F1, .menu_pad_combo = true, .hotkey_party = XCDE_KEY_F2, .hotkey_screenshot = XCDE_KEY_F12, .hotkey_hud_config = XCDE_KEY_F3, .hotkey_hud = XCDE_KEY_F4, .movie_audio = true, .res_mode = RES_MATCH, .upscaler = UPSCALE_FSR1, .upscale_quality = UQ_QUALITY, .upscale_sharpness = -1.0f, .game_blur = false, .taa_off = true, .vsync = true, .ui_lang = 1, .gpu_index = -1, .gpu_profile = GPU_PROFILE_AUTO, .gpu_gpl = GPU_GPL_AUTO, .occlusion = OCCL_AUTO, .gpu_memory_budget = true, .input_rumble = true, .grass_lod = GRASS_DEFAULT, .environment_draw_distance = 100, .run_speed = 1.0f, .ui_scale = 100,
+Settings g_settings = {.fps = 30, .fps_overlay = true, .upscaler_auto = true, .volume = 1.0f, .bg_fps = 15, .display_index = -1, .hotkey_menu = XCDE_KEY_F1, .menu_pad_combo = true, .hotkey_party = XCDE_KEY_F2, .hotkey_screenshot = XCDE_KEY_F12, .hotkey_hud_config = XCDE_KEY_F3, .hotkey_hud = XCDE_KEY_F4, .movie_audio = true, .res_mode = RES_MATCH, .upscaler = UPSCALE_FSR1, .upscale_quality = UQ_QUALITY, .upscale_sharpness = -1.0f, .game_blur = false, .taa_off = true, .vsync = true, .ui_lang = 1, .gpu_index = -1, .gpu_profile = GPU_PROFILE_AUTO, .gpu_gpl = GPU_GPL_AUTO, .occlusion = OCCL_AUTO, .gpu_memory_budget = true, .input_rumble = true, .grass_lod = GRASS_DEFAULT, .environment_draw_distance = 100, .run_speed = 1.0f, .climb_speed = 1.0f, .ui_scale = 100,
     .hdr_tonemapper = 1, .hdr_saturation_percent = 100, .hdr_gamma_percent = 120,
     .hdr_peak_nits = 1000, .hdr_ui_nits = 250, .hdr_paper_white_nits = 350,
     .cheat_damage_dealt_percent = 100, .cheat_damage_received_percent = 100, .cheat_exp_percent = 100, .cheat_ap_percent = 100,
     .cheat_sp_percent = 100, .cheat_gold_percent = 100, .cheat_enemy_health_percent = 100,
     .cheat_quest_material_drops_percent = 100, .cheat_party_affinity_percent = 100,
     .cheat_collectibles_percent = 100, .cheat_materials_percent = 100, .cheat_collect_range_percent = 100,
-    .cheat_affinity_coins_percent = 100, .cheat_arts_coins_percent = 100, .save_slots_99 = true,
+    .cheat_affinity_coins_percent = 100, .cheat_arts_coins_percent = 100,
+    .cheat_valuables_percent = 100, .cheat_noponstones_percent = 100, .save_slots_99 = true,
     .graphics = {.value = {[GFX_SHADOW_MASK] = 1, [GFX_MOTION_BLUR] = 1}}};
 int g_window_w = 1280, g_window_h = 720;  // windowed size (settings.h)
 
@@ -327,6 +328,10 @@ void settings_load(void) {
             g_settings.run_speed = x < 1.0f ? 1.0f : x > 2.0f ? 2.0f : x;
         }
         else if (!strcmp(k, "run_speed_combat_default")) g_settings.run_speed_combat_default = xcde_cheat_enabled(v);  // [XCDE] GitHub #365
+        else if (!strcmp(k, "climb_speed")) {  // [XCDE] GitHub #402: ladder-climbing speed multiplier
+            float x = (float)atof(v);
+            g_settings.climb_speed = x < 1.0f ? 1.0f : x > 2.0f ? 2.0f : x;
+        }
 #define LOAD_CHEAT(name, minimum) \
         else if (!strcmp(k, "cheat_" #name)) g_settings.cheat_##name = xcde_cheat_enabled(v); \
         else if (!strcmp(k, "cheat_" #name "_percent")) g_settings.cheat_##name##_percent = xcde_cheat_percent(v, minimum);
@@ -334,6 +339,7 @@ void settings_load(void) {
 #undef LOAD_CHEAT
         else if (!strcmp(k, "cheat_no_fall_damage")) g_settings.cheat_no_fall_damage = xcde_cheat_enabled(v);
         else if (!strcmp(k, "cheat_high_jump")) g_settings.cheat_high_jump = xcde_cheat_enabled(v);  // [XCDE] T276: jump height x8
+        else if (!strcmp(k, "cheat_mine_no_delay")) g_settings.cheat_mine_no_delay = xcde_cheat_enabled(v);  // [XCDE] GH-401
         else if (!strcmp(k, "cheat_chest_tier")) g_settings.cheat_chest_tier = xcde_cheat_chest_tier(v);  // [XCDE] GH-392
         else if (!strcmp(k, "camera_follow_jump")) g_settings.camera_follow_jump = xcde_cheat_enabled(v);  // [XCDE] T276: camera follows jumps
         else if (!strcmp(k, "auto_loot_enemy_drops")) g_settings.auto_loot_enemy_drops = xcde_cheat_enabled(v);  // [XCDE] GH-368
@@ -451,12 +457,14 @@ void settings_save(void) {
             xcde_dpad_action_ini_name(g_settings.dpad_right_action));  // [XCDE] GitHub #375
     fprintf(f, "run_speed = %.2f\n", g_settings.run_speed);
     fprintf(f, "run_speed_combat_default = %d\n", g_settings.run_speed_combat_default);  // [XCDE] GitHub #365
+    fprintf(f, "climb_speed = %.2f\n", g_settings.climb_speed);  // [XCDE] GitHub #402
 #define SAVE_CHEAT(name, minimum) fprintf(f, "cheat_" #name " = %d\ncheat_" #name "_percent = %d\n", \
         g_settings.cheat_##name, xcde_cheat_percent_bound(g_settings.cheat_##name##_percent, minimum));
     XCDE_CHEAT_MULTIPLIERS(SAVE_CHEAT)
 #undef SAVE_CHEAT
     fprintf(f, "cheat_no_fall_damage = %d\n", g_settings.cheat_no_fall_damage);
     fprintf(f, "cheat_high_jump = %d\n", g_settings.cheat_high_jump);  // [XCDE] T276
+    fprintf(f, "cheat_mine_no_delay = %d\n", g_settings.cheat_mine_no_delay);  // [XCDE] GH-401
     fprintf(f, "cheat_chest_tier = %d\n", g_settings.cheat_chest_tier);  // [XCDE] GH-392
     fprintf(f, "camera_follow_jump = %d\n", g_settings.camera_follow_jump);  // [XCDE] T276: camera follows jumps
     fprintf(f, "auto_loot_enemy_drops = %d\n", g_settings.auto_loot_enemy_drops);  // [XCDE] GH-368

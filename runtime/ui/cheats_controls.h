@@ -16,6 +16,10 @@ static inline bool monado_cheat_exploration(Settings *s, bool english) {
     ImGui::SetItemTooltip("%s", english
         ? "Raises the field camera with the controlled character's jumps, so a high jump stays in view.\nThe camera controls, collisions and cutscenes are unchanged."
         : "Sube la cámara del campo con los saltos del personaje controlado para que el salto alto siga a la vista.\nLos controles, las colisiones y las cinemáticas de la cámara no cambian.");
+    changed |= ImGui::Checkbox(english ? "No crystal mining delay" : "Sin pausa al minar cristales", &s->cheat_mine_no_delay);  // [XCDE] GH-401
+    ImGui::SetItemTooltip("%s", english
+        ? "Crystal deposits can be mined again as soon as the mining action ends, with no cooldown pause between attempts.\nThe mining action, the crystals obtained and the deposit respawn time are unchanged."
+        : "Los yacimientos de cristal se pueden minar de nuevo en cuanto termina la acción de minado, sin pausa entre intentos.\nLa acción de minado, los cristales obtenidos y el tiempo de regeneración del yacimiento no cambian.");
     changed |= ImGui::Checkbox(english ? "Auto-loot enemy drops" : "Recoger botín enemigo automáticamente", &s->auto_loot_enemy_drops);  // [XCDE] GH-368
     ImGui::SetItemTooltip("%s", english
         ? "Automatically collects items dropped by defeated enemies without spawning treasure chests on the field.\nChest rarity, drop rates and achievements are unchanged."
@@ -41,12 +45,13 @@ static inline bool monado_cheat_controls(Settings *s, bool english, CheatSlider 
     bool *enabled[] = {&s->cheat_damage_dealt, &s->cheat_damage_received, &s->cheat_exp,
                        &s->cheat_ap, &s->cheat_sp, &s->cheat_gold, &s->cheat_enemy_health, &s->cheat_quest_material_drops, &s->cheat_party_affinity,
                        &s->cheat_collectibles, &s->cheat_materials, &s->cheat_collect_range, &s->cheat_affinity_coins,
-                       &s->cheat_arts_coins};
+                       &s->cheat_arts_coins, &s->cheat_valuables, &s->cheat_noponstones};
     int *percent[] = {&s->cheat_damage_dealt_percent, &s->cheat_damage_received_percent, &s->cheat_exp_percent,
                       &s->cheat_ap_percent, &s->cheat_sp_percent, &s->cheat_gold_percent, &s->cheat_enemy_health_percent,
                       &s->cheat_quest_material_drops_percent, &s->cheat_party_affinity_percent,
                       &s->cheat_collectibles_percent, &s->cheat_materials_percent, &s->cheat_collect_range_percent,
-                      &s->cheat_affinity_coins_percent, &s->cheat_arts_coins_percent};
+                      &s->cheat_affinity_coins_percent, &s->cheat_arts_coins_percent,
+                      &s->cheat_valuables_percent, &s->cheat_noponstones_percent};
     const char *labels[] = {english ? "Party damage dealt" : "Daño causado por el grupo",
         english ? "Party damage received" : "Daño recibido por el grupo", english ? "EXP gained" : "EXP obtenida",
         english ? "AP gained" : "AP obtenidos", english ? "SP gained" : "SP obtenidos",
@@ -57,11 +62,13 @@ static inline bool monado_cheat_controls(Settings *s, bool english, CheatSlider 
         english ? "Enemy chest materials" : "Materiales de cofres enemigos",
         english ? "Collectible pickup range" : "Alcance para recoger coleccionables",
         english ? "Affinity Coins gained" : "Monedas de afinidad obtenidas",
-        english ? "Arts Coins gained (Future Connected)" : "Monedas de artes obtenidas (Future Connected)"};
+        english ? "Arts Coins gained (Future Connected)" : "Monedas de artes obtenidas (Future Connected)",
+        english ? "Valuables gained" : "Objetos valiosos obtenidos",
+        english ? "Time Attack Noponstones gained" : "Piedras Nopon de Contrarreloj obtenidas"};
     const int order[] = {XCDE_CHEAT_DAMAGE_DEALT, XCDE_CHEAT_DAMAGE_RECEIVED, XCDE_CHEAT_ENEMY_HEALTH,
                          XCDE_CHEAT_EXP, XCDE_CHEAT_AP, XCDE_CHEAT_SP, XCDE_CHEAT_GOLD, XCDE_CHEAT_QUEST_MATERIAL_DROPS,
-                         XCDE_CHEAT_PARTY_AFFINITY, XCDE_CHEAT_AFFINITY_COINS, XCDE_CHEAT_ARTS_COINS,
-                         XCDE_CHEAT_COLLECTIBLES, XCDE_CHEAT_MATERIALS, XCDE_CHEAT_COLLECT_RANGE};
+                         XCDE_CHEAT_PARTY_AFFINITY, XCDE_CHEAT_AFFINITY_COINS, XCDE_CHEAT_ARTS_COINS, XCDE_CHEAT_NOPONSTONES,
+                         XCDE_CHEAT_COLLECTIBLES, XCDE_CHEAT_MATERIALS, XCDE_CHEAT_VALUABLES, XCDE_CHEAT_COLLECT_RANGE};
     for (int i : order) {
         if (i == 0) ImGui::SeparatorText(english ? "Combat" : "Combate");
         if (i == 2) ImGui::SeparatorText(english ? "Rewards" : "Recompensas");
@@ -93,6 +100,13 @@ static inline bool monado_cheat_controls(Settings *s, bool english, CheatSlider 
         if (i == XCDE_CHEAT_COLLECT_RANGE) ImGui::SetItemTooltip("%s", english
             ? "Multiplies the distance from which a collection point is picked up (normally 2.3 m)."
             : "Multiplica la distancia desde la que se recoge un punto de recolección (normalmente 2,3 m).");
+        // [XCDE] GH-223
+        if (i == XCDE_CHEAT_VALUABLES) ImGui::SetItemTooltip("%s", english
+            ? "Multiplies valuables received (quest items, ether cylinders, trade goods). Whole items only; stacks still stop at 99."
+            : "Multiplica los objetos valiosos recibidos (objetos de misión, cilindros de éter, objetos de intercambio). Solo objetos enteros; las pilas siguen parando en 99.");
+        if (i == XCDE_CHEAT_NOPONSTONES) ImGui::SetItemTooltip("%s", english
+            ? "Multiplies the Noponstones earned for clearing a Time Attack stage, including its rank bonus. The game's balance cap still applies."
+            : "Multiplica las piedras Nopon obtenidas al superar una fase de Contrarreloj, incluido el bonus de rango. Se mantiene el límite del juego.");
         ImGui::BeginDisabled(!*enabled[i]);
         float amount_width = ImGui::CalcTextSize("20.00x").x;
         ImGui::SetNextItemWidth(std::max(40.f, std::min(360.f, ImGui::GetContentRegionAvail().x - amount_width -

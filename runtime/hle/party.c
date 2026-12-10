@@ -644,6 +644,57 @@ uint32_t xcde_run_speed_mul(uint32_t rate, uint32_t speed, uint64_t obj) {
     return bits;
 }
 
+// [XCDE] GitHub #402: climbing speed multiplier. Climbing (ladders/vines) does not go through the horizontal rate
+// above: the climb state's speed values ([this+0x3c], stored at +0x5f0 in the movement component and passed as
+// s0/s1 to the movement helper f_700045e140) only size the velocity-approach headroom and the animation
+// vector -- scaling any of them pushes the character into the vine without speeding the climb. The velocity
+// the dispatcher sweep integrates instead comes from the helper's final velocity magnitude s2 (2 * clamped
+// input factor, 2.0 while climbing; applied to the unit direction and stored to the slot-2 velocity at
+// +0x130), so that magnitude is scaled here for the climb caller, with climb_speed (XCDE_CLIMB_SCALE for
+// tests). Measured at x2: velocity and climb rate double (2 -> 4 m/s), both directions, no sinking.
+// Off by default: 1.0 = original climbing speed.
+static float climb_scale(void) {
+    static int init;
+    static float env = 1.0f;
+    static bool env_set;
+    if (!init) {
+        init = 1;
+        const char *e = getenv("XCDE_CLIMB_SCALE");
+        if (e) {
+            char *end = NULL;
+            float x = strtof(e, &end);
+            if (end != e && x > 0.0f) { env = x; env_set = true; }  // (0 / garbage: use the setting)
+        }
+    }
+    return env_set ? env : g_settings.climb_speed;
+}
+
+static float climb_f32_from_bits(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, 4);
+    return value;
+}
+
+// Called from the f_700045e140 hook at 0x700045efc8 (mov w22, v18.s[2]). f_700045e140 is the shared
+// movement helper, so the climb caller is identified by its saved return address (the
+// PcStateFieldClimbMove update returns to 0x700045306c; the entry prologue saved x30 at [sp + 0x170 + 8]).
+// s2 (v2 low) holds the final velocity magnitude there (2.0 while climbing); scale it for the climb
+// caller so the stored slot-2 velocity (+0x130) and the dispatcher integration speed up.
+void xcde_climb_scale_vel(Cpu *c) {
+    const float scale = climb_scale();
+    if (!(scale > 1.0f)) return;  // (also rejects a NaN setting: no speed change)
+    const uint64_t caller = *(volatile uint64_t *)(uintptr_t)(c->sp + 0x178ull);
+    if (caller != 0x700045306cull) return;  // climb state update only
+    uint32_t bits = (uint32_t)c->v[2];
+    float value = climb_f32_from_bits(bits);
+    value *= scale;
+    bits = 0;
+    memcpy(&bits, &value, 4);
+    c->v[2] = (c->v[2] & ~0xffffffffull) | bits;
+    static int reported;
+    if (!reported) { reported = 1; LOG("[run] climb speed x%.2f (setting %.2f)\n", scale, g_settings.climb_speed); }
+}
+
 // [XCDE] Arts hotkeys (keyboard 1-8 / T, runtime/hle/input.c): select a palette slot and use it the way a player does -
 // the d-pad moves the palette cursor one art at a time (empty slots skipped, wrapping around), A uses the selected one.
 // The cursor (the palette's +0x1c8) is read before each press; writing it doesn't move the game's own selection
