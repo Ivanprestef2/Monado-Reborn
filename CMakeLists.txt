@@ -437,4 +437,11 @@ set_source_files_properties(tools/launcher/launcher.cpp PROPERTIES COMPILE_OPTIO
 target_include_directories(monado_launcher PRIVATE ${IMGUI} ${IMGUI}/backends)
 target_link_libraries(monado_launcher PRIVATE ${LAUNCHER_LIBS})
 target_link_options(monado_launcher PRIVATE ${LAUNCHER_LINK_OPTIONS})
+if(WIN32)
+  # Standalone start (no wrapper putting MSYS2 on PATH): the Windows loader searches the exe's own folder first,
+  # so SDL3 and the Vulkan loader must sit beside the exe, or launching build/xcde_launcher.exe fails silently.
+  add_custom_command(TARGET monado_launcher POST_BUILD
+    COMMAND "${Python3_EXECUTABLE}" "${ROOT}/tools/launcher/copy_runtime_dlls.py" "${OUT}/${LAUNCHER_NAME}.exe" "${MSYS2_PREFIX}/bin" "${OUT}"
+    VERBATIM)
+endif()
 target_compile_definitions(monado_launcher PRIVATE MONADO_VERSION="${MONADO_VERSION}")
