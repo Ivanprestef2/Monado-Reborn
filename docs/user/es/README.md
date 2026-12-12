@@ -36,18 +36,18 @@ Consulta todas las actualizaciones en la página de
 
 1. Coloca tus carpetas `exefs` y `romfs` extraídas (versión 2.0.0) dentro de `targets/`, de modo que existan
    `targets/exefs` y `targets/romfs`. Los nombres de carpeta son en minúsculas en todos los sistemas.
-2. **Versión portable:** ejecuta `build/xcde_launcher.exe`. **Compilar desde el código:** ejecuta `Build Monado.bat`
+2. **Versión portable:** ejecuta `build/xcde_launcher.exe` (en un ZIP de release, `Monado.exe` en la carpeta superior; el ZIP trae una carpeta `targets/` vacía con un readme dentro). **Compilar desde el código:** ejecuta `Build Monado.bat`
    (Windows; instala las herramientas necesarias, varios GB) o sigue [`docs/guides/BUILD-CMAKE.md`](../../guides/BUILD-CMAKE.md)
    / [`docs/guides/LINUX.md`](../../guides/LINUX.md).
-3. Inicia el juego con `build/xcde_launcher.exe`: abre el lanzador (gráficos, escalado, controles, idioma) y después el
+3. Inicia el juego con `build/xcde_launcher.exe` (ZIP de release: `Monado.exe`): abre el lanzador (gráficos, escalado, controles, idioma) y después el
    juego. La primera vez compila los shaders y puede tardar; las siguientes usa la caché.
 4. Desde otro lanzador o acceso directo: `build/xcde.exe --game <carpeta con exefs/ y romfs/>`; la forma anterior
    `build/xcde.exe <carpeta>` sigue funcionando.
 
 Diagnóstico: `build/xcde_launcher.exe --metrics` escribe métricas de fotogramas en `build/native_metrics.csv` y
 `build/xcde_launcher.exe --stutter-diagnostics` muestrea qué hacía la CPU en los fotogramas lentos; `Crear Monado Portable.bat` crea una carpeta portable para otro PC o USB (solo para tu
-uso personal) y `Limpiar Monado.bat` borra la caché de shaders, los reportes de crash y los logs de este PC antes
-de mover la carpeta.
+uso personal) y, en una carpeta portable, `Limpiar Monado.bat` borra la caché de shaders, los reportes de crash y los logs de este PC antes
+de mover la carpeta (los ZIP de release no lo incluyen).
 
 ## Problemas corregidos
 

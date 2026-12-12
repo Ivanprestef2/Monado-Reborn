@@ -19,10 +19,10 @@ Vulkan. Windows x86-64 is the primary target; Linux builds are supported too.
 
 1. Put your extracted `exefs` and `romfs` folders inside `targets/`, so that `targets/exefs` and `targets/romfs`
    exist. The folder names are lowercase on every system.
-2. **Portable build:** double-click `build/xcde_launcher.exe`. **From source:** run `Build Monado.bat` (Windows; it installs the
+2. **Portable build:** double-click `build/xcde_launcher.exe` (in a release ZIP, `Monado.exe` at the top folder instead; the ZIP ships an empty `targets/` with a readme inside it). **From source:** run `Build Monado.bat` (Windows; it installs the
    toolchain, a few GB) or follow [`docs/guides/BUILD-CMAKE.md`](docs/guides/BUILD-CMAKE.md) /
    [`docs/guides/LINUX.md`](docs/guides/LINUX.md).
-3. Start the game with `build/xcde_launcher.exe`: it opens the launcher (graphics, scaling, controls, language) and then
+3. Start the game with `build/xcde_launcher.exe` (release ZIP: `Monado.exe`): it opens the launcher (graphics, scaling, controls, language) and then
    the game. The first start precompiles shaders and can take a while; later starts use the cache.
 4. From another launcher or a shortcut: `build/xcde.exe --game <folder with exefs/ and romfs/, or a .nup>`. The
    older `build/xcde.exe <folder>` form still works. On Linux: `Monado-x86_64.AppImage --game <folder or .nup>`.
@@ -51,7 +51,7 @@ leaderboards ([`docs/guides/RECOMPLAUNCHER.md`](docs/guides/RECOMPLAUNCHER.md)).
 
 Diagnostics: `build/xcde_launcher.exe --metrics` writes frame metrics to `build/native_metrics.csv`, and
 `build/xcde_launcher.exe --stutter-diagnostics` samples what the CPU was doing on slow frames; `Crear Monado Portable.bat` builds a movable folder for another PC / USB disk (for your own
-use only), and `Limpiar Monado.bat` deletes this PC's shader cache, crash reports and logs before you move it.
+use only), and, in a portable folder, `Limpiar Monado.bat` deletes this PC's shader cache, crash reports and logs before you move it (release downloads don't include it).
 
 ## Features
 
