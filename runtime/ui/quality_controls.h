@@ -11,10 +11,14 @@ static inline bool monado_quality_controls(Settings *s, int lang, void (*after_l
     static const int k_preset_order[] = {QUALITY_QUALITY, QUALITY_BALANCED, QUALITY_HANDHELD, QUALITY_PERFORMANCE, QUALITY_POTATO, QUALITY_CUSTOM};
     int ui_p = 1; // Balanced
     for (int i = 0; i < 6; i++) if (k_preset_order[i] == s->quality_preset) ui_p = i;
+    // (ctx "preset": the catalog search stops at the list's first embedded NUL, where it collides with the
+    // bare "Quality" msgid; ctx is the only thing that distinguishes the list entry from it.)
     if (monado_combo(xcde_ui_text(lang, "Quality preset"), &ui_p,
-                     xcde_ui_text(lang, "Quality\000Balanced\000Handheld\000Performance\000Potato\000Custom\000"))) {
-        int p = k_preset_order[ui_p];
-        if (p==QUALITY_CUSTOM) s->quality_preset=p; else xcde_quality_apply(s,p);
+                     xcde_ui_text_ctx(lang, "Quality\000Balanced\000Handheld\000Performance\000Potato\000Custom\000", "preset"))) {
+        if (ui_p >= 0 && ui_p < 6) {
+            int p = k_preset_order[ui_p];
+            if (p==QUALITY_CUSTOM) s->quality_preset=p; else xcde_quality_apply(s,p);
+        }
     }
     ImGui::SetItemTooltip("%s", xcde_ui_text(lang, "Quality: maxed out (Native, Ultra grass 3x, 2048 px shadows, Ultra LOD, 16x AF).\nBalanced: project default baseline (Match window, Auto upscaler, High grass 1.7x, Full shadow mask, 16x AF).\nHandheld: 540-720p dynamic, FSR 3 (FSR 1 fallback), Original grass, 8x AF, SSR/god rays off.\nPerformance: 540-720p dynamic, FSR 3 (FSR 1 fallback), Original grass, Low prop LOD, lighter shadows/effects.\nPotato: 360-540p dynamic, FSR 1, Low grass, all optional shadows/effects and TAA off.\nLive options apply immediately; restart-only options (blur, shadow maps/mask, prop LOD) apply on next launch."));
     static bool custom_fps_open = false;
