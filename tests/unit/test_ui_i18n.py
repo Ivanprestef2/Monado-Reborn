@@ -154,6 +154,41 @@ class UiCatalog(unittest.TestCase):
                 self.assertEqual(want, gen_ui_strings.placeholders(cell),
                                  f"placeholder mismatch for {msgid!r}")
 
+    def test_lookup_resolves_every_entry(self):
+        # The runtime lookup (runtime/ui/i18n.h) binary-searches the generated keys with strcmp, which stops
+        # at the first embedded NUL. A NUL-joined list msgid whose first item is also a bare msgid therefore
+        # collides with it ("Quality" vs "Quality\0Balanced\0...") unless ctx distinguishes the entries:
+        # the preset combo resolved to the bare entry and walked into adjacent literals. Simulate the C
+        # search over the generated (msgid, ctx) order and require every entry to resolve to itself.
+        _header, raw = read_catalog()
+        entries = sorted((e[0], e[1]) for e in raw)
+
+        def ccmp(a, b):
+            ba, bb = a.encode() + b"\0", b.encode() + b"\0"
+            for x, y in zip(ba, bb):
+                if x != y:
+                    return -1 if x < y else 1
+                if x == 0:
+                    return 0
+            return 0
+
+        def search(msgid, ctx):
+            lo, hi = 0, len(entries) - 1
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                c = ccmp(msgid, entries[mid][0]) or ccmp(ctx, entries[mid][1])
+                if c == 0:
+                    return mid
+                if c < 0:
+                    hi = mid - 1
+                else:
+                    lo = mid + 1
+            return -1
+
+        for i, (msgid, ctx) in enumerate(entries):
+            self.assertEqual(i, search(msgid, ctx),
+                             f"lookup of {msgid[:40]!r} (ctx={ctx!r}) resolves to a different entry")
+
     def test_shipped_locales_are_complete(self):
         header, entries = read_catalog()
         for col, locale in enumerate(header[2:], start=2):
