@@ -100,7 +100,25 @@ static void check_more_cheats(void) {
     assert(bits_f32(xcde_cheats_mine_timer(f32_bits(1.0f), f32_bits(0.25f))) == 0.75f);  // native countdown again
     xcde_cheats_publish(NULL);
 }
+static void check_ui_lang_find(void) {  // [XCDE] zh script/region resolution (zh-Hans vs zh-Hant must not both land on zh-TW)
+    assert(xcde_ui_lang_find("zh-TW") == XCDE_UI_ZH_TW && xcde_ui_lang_find("zh-CN") == XCDE_UI_ZH_CN);
+    assert(xcde_ui_lang_find("zh-Hant-TW") == XCDE_UI_ZH_TW && xcde_ui_lang_find("zh-HK") == XCDE_UI_ZH_TW);
+    assert(xcde_ui_lang_find("zh-Hans-CN") == XCDE_UI_ZH_CN && xcde_ui_lang_find("zh_CN.UTF-8") == XCDE_UI_ZH_CN);
+    assert(xcde_ui_lang_find("zh_TW.UTF-8") == XCDE_UI_ZH_TW && xcde_ui_lang_find("zh-Hans") == XCDE_UI_ZH_CN);
+    assert(xcde_ui_lang_find("zh-Hant") == XCDE_UI_ZH_TW && xcde_ui_lang_find("zh") == XCDE_UI_ZH_TW);  // (bare primary: first registered zh code)
+    assert(xcde_ui_lang_find("ja-JP.UTF-8") == XCDE_UI_JA && xcde_ui_lang_find("es-ES") == XCDE_UI_ES && xcde_ui_lang_find("en-US") == XCDE_UI_EN);
+    assert(xcde_ui_lang_find("fr-FR") == XCDE_UI_FR && xcde_ui_lang_find("pt-BR") == XCDE_UI_PT_BR && xcde_ui_lang_find("pt-PT") == XCDE_UI_PT_BR);
+    assert(xcde_ui_lang_find("ko-KR") == -1 && xcde_ui_lang_parse("zh-Hans-CN") == XCDE_UI_ZH_CN && xcde_ui_lang_parse("bogus") == XCDE_UI_EN);
+    {   // (selector order: endonyms sorted byte-wise - Latin, then Cyrillic, then CJK by code point)
+        static const int want[] = {XCDE_UI_DE, XCDE_UI_EN, XCDE_UI_ES, XCDE_UI_FR, XCDE_UI_IT,
+                                   XCDE_UI_PT_BR, XCDE_UI_RU, XCDE_UI_JA, XCDE_UI_ZH_CN, XCDE_UI_ZH_TW};
+        int order[XCDE_UI_LANG_COUNT];
+        assert(xcde_ui_display_order(order) == XCDE_UI_LANG_COUNT);
+        for (int i = 0; i < XCDE_UI_LANG_COUNT; i++) assert(order[i] == want[i]);
+    }
+}
 int main(int argc, char **argv) {
+    check_ui_lang_find();
     check_party_affinity();
     check_more_cheats();
     assert(argc == 2);
@@ -447,7 +465,7 @@ int main(int argc, char **argv) {
     assert(xcde_dpad_action_valid(-1) == XCDE_DPAD_ACTION_NONE && xcde_dpad_action_valid(99) == XCDE_DPAD_ACTION_NONE);
     for (int a = XCDE_DPAD_ACTION_NONE; a < XCDE_DPAD_ACTION_COUNT; a++) {
         assert(xcde_dpad_action_parse(xcde_dpad_action_ini_name(a)) == a);
-        assert(xcde_dpad_action_label(a, true)[0] && xcde_dpad_action_label(a, false)[0]);
+        assert(xcde_dpad_action_label(a)[0]);  // (the English msgid; the UI localizes it)
     }
     g_settings = (Settings){0};
     f = fopen(argv[1], "w"); assert(f);

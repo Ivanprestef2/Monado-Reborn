@@ -12,6 +12,7 @@
 
 #include "../../paths.h"
 #include "../../settings.h"
+#include "../../ui/i18n.h"  // [XCDE] screenshot toast in the player's UI language
 #include "vkq.h"  // [XCDE] T-LINUX-THREE
 #include "../../ui/menu.h"
 #include "vk.h"
@@ -2130,7 +2131,7 @@ void backend_present(NvnTexture *t) {
             else snprintf(path, sizeof path, "screenshots/xcde_%s.png", stamp);
             renderer_save_texture_tex(b, path);
             char note[300];
-            snprintf(note, sizeof note, g_settings.ui_lang ? "Screenshot saved: %s" : "Captura guardada: %s", path);
+            snprintf(note, sizeof note, xcde_ui_text(g_settings.ui_lang, "Screenshot saved: %s"), path);
             menu_toast(note);
         }
     }

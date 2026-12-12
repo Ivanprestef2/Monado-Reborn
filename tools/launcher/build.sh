@@ -4,13 +4,14 @@ cd "$(dirname "$0")/../.."
 Z=".venv/Scripts/python -m ziglang c++"
 I=third_party/imgui
 M=/c/msys64/ucrt64
-mkdir -p build/launcher
+mkdir -p build/launcher build/inc
+.venv/Scripts/python tools/build/gen_ui_strings.py translations/ui/strings.tsv build/inc/ui_strings.h || exit 1  # [XCDE] embedded UI catalog
 for f in $I/imgui.cpp $I/imgui_draw.cpp $I/imgui_tables.cpp $I/imgui_widgets.cpp $I/backends/imgui_impl_sdl3.cpp \
          $I/backends/imgui_impl_sdlrenderer3.cpp tools/launcher/launcher.cpp; do
   o=build/launcher/$(basename ${f%.cpp}).o
   # T248: shared runtime headers also affect the launcher; always rebuild its translation unit.
   [ "$f" = tools/launcher/launcher.cpp ] || [ "$f" -nt "$o" ] || [ ! -f "$o" ] || continue
-  $Z -c $f -o $o -O2 -march=x86_64_v2 -std=c++17 "-DMONADO_VERSION=\"${MONADO_VERSION:-dev}\"" -I$I -I$I/backends -idirafter $M/include -w || exit 1
+  $Z -c $f -o $o -O2 -march=x86_64_v2 -std=c++17 "-DMONADO_VERSION=\"${MONADO_VERSION:-dev}\"" -I$I -I$I/backends -Ibuild/inc -idirafter $M/include -w || exit 1
 done
 ICON_OBJ=build/launcher/monado_icon.o
 [ -f "$ICON_OBJ" ] && [ "$ICON_OBJ" -nt packaging/windows/monado.ico ] && [ "$ICON_OBJ" -nt tools/build/ico_to_coff.py ] || \

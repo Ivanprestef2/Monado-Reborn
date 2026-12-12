@@ -1,6 +1,9 @@
 // [XCDE] User settings: xcde.ini in the working directory, written by the launcher (tools/launcher) and read when the
 // window opens. "key = value" lines; unknown keys are ignored, missing ones keep their defaults. Key bindings use the
 // LAS format (bind_key_<action> / bind_pad_<action>, runtime/hle/bindings.c).
+#if defined(_WIN32)
+#define XCDE_UI_LOCALE_HAVE_WINDOWS 1  // (opt into the OS-locale fallback in runtime/ui_locale.h)
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +25,7 @@ const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English"
                                                    "Chinese", "Korean", "Dutch", "Portuguese", "Russian",
                                                    "Chinese (Simplified)", "Chinese (Traditional)"};
 int g_upscaler_auto_choice = UPSCALE_FSR1;
-Settings g_settings = {.fps = 30, .fps_overlay = true, .upscaler_auto = true, .volume = 1.0f, .bg_fps = 15, .display_index = -1, .hotkey_menu = XCDE_KEY_F1, .menu_pad_combo = true, .hotkey_party = XCDE_KEY_F2, .hotkey_screenshot = XCDE_KEY_F12, .hotkey_hud_config = XCDE_KEY_F3, .hotkey_hud = XCDE_KEY_F4, .movie_audio = true, .res_mode = RES_MATCH, .upscaler = UPSCALE_FSR1, .upscale_quality = UQ_QUALITY, .upscale_sharpness = -1.0f, .game_blur = false, .taa_off = true, .vsync = true, .ui_lang = 1, .gpu_index = -1, .gpu_profile = GPU_PROFILE_AUTO, .gpu_gpl = GPU_GPL_AUTO, .occlusion = OCCL_AUTO, .gpu_memory_budget = true, .input_rumble = true, .grass_lod = GRASS_DEFAULT, .environment_draw_distance = 100, .run_speed = 1.0f, .climb_speed = 1.0f, .ui_scale = 100,
+Settings g_settings = {.fps = 30, .fps_overlay = true, .upscaler_auto = true, .volume = 1.0f, .bg_fps = 15, .display_index = -1, .hotkey_menu = XCDE_KEY_F1, .menu_pad_combo = true, .hotkey_party = XCDE_KEY_F2, .hotkey_screenshot = XCDE_KEY_F12, .hotkey_hud_config = XCDE_KEY_F3, .hotkey_hud = XCDE_KEY_F4, .movie_audio = true, .res_mode = RES_MATCH, .upscaler = UPSCALE_FSR1, .upscale_quality = UQ_QUALITY, .upscale_sharpness = -1.0f, .game_blur = false, .taa_off = true, .vsync = true, .ui_lang = XCDE_UI_EN, .gpu_index = -1, .gpu_profile = GPU_PROFILE_AUTO, .gpu_gpl = GPU_GPL_AUTO, .occlusion = OCCL_AUTO, .gpu_memory_budget = true, .input_rumble = true, .grass_lod = GRASS_DEFAULT, .environment_draw_distance = 100, .run_speed = 1.0f, .climb_speed = 1.0f, .ui_scale = 100,
     .hdr_tonemapper = 1, .hdr_saturation_percent = 100, .hdr_gamma_percent = 120,
     .hdr_peak_nits = 1000, .hdr_ui_nits = 250, .hdr_paper_white_nits = 350,
     .cheat_damage_dealt_percent = 100, .cheat_damage_received_percent = 100, .cheat_exp_percent = 100, .cheat_ap_percent = 100,
@@ -246,7 +249,8 @@ void settings_load(void) {
         return;
     }
     FILE *f = xcde_utf8_fopen(ini_path(), "r");
-    if (!f) { xcde_cheats_publish(&g_settings); return; }
+    if (!f) { g_settings.ui_lang = xcde_ui_lang_detect(); xcde_cheats_publish(&g_settings); return; }  // (first run: OS language)
+    bool saw_launcher_lang = false;
     char line[1200];
     while (fgets(line, sizeof line, f)) {
         char *s = line;
@@ -317,7 +321,7 @@ void settings_load(void) {
         else if (!strcmp(k, "hdr_ui_nits")) { int n = atoi(v); g_settings.hdr_ui_nits = n < 80 ? 80 : n > 500 ? 500 : n; }
         else if (!strcmp(k, "hdr_visions_paper_white")) g_settings.hdr_visions_paper_white = atoi(v) != 0;
         else if (!strcmp(k, "hdr_paper_white_nits")) { int n = atoi(v); g_settings.hdr_paper_white_nits = n < 80 ? 80 : n > 500 ? 500 : n; }
-        else if (!strcmp(k, "launcher_lang")) g_settings.ui_lang = !strcmp(v, "es") ? 0 : 1;
+        else if (!strcmp(k, "launcher_lang")) { g_settings.ui_lang = xcde_ui_lang_parse(v); saw_launcher_lang = true; }
         else if (!strcmp(k, "skip_launcher")) g_settings.skip_launcher = atoi(v) != 0 || !strcmp(v, "true");
         else if (!strcmp(k, "stick_deadzone")) { int d = atoi(v); g_settings.stick_deadzone = d < 0 ? 0 : d > 30 ? 30 : d; }
         else if (!strcmp(k, "party_switch")) g_party_switch = atoi(v) != 0;  // [XCDE] party mod (runtime/hle/party.c)
@@ -382,6 +386,9 @@ void settings_load(void) {
         else if (!gfx_load_key(&g_settings.graphics, k, v)) bind_settings_load(k, v);  // [XCDE] graphics options
     }
     fclose(f);
+    { const char *env_lang = getenv("XCDE_UI_LANG"); int parsed = xcde_ui_lang_find(env_lang);
+      if (parsed >= 0) g_settings.ui_lang = parsed;  // ($XCDE_UI_LANG overrides the file, for tests and support)
+      else if (!saw_launcher_lang) g_settings.ui_lang = xcde_ui_lang_detect(); }  // (first run: follow the OS language)
     g_settings.hotkey_hud_config = xcde_hotkey_hud_config_resolve(g_settings.hotkey_hud_config, g_settings.hotkey_menu,
         g_settings.hotkey_party, g_settings.hotkey_screenshot, g_settings.hotkey_hud);
     gfx_fold_effects_off(&g_settings.graphics, &g_settings.effects_off);  // [XCDE] old checkboxes -> the Off choices
@@ -439,7 +446,7 @@ void settings_save(void) {
             g_settings.hdr_peak_nits, g_settings.hdr_ui_nits, g_settings.hdr_paper_white_nits);
     fprintf(f, "hdr_visions_paper_white = %d\n", g_settings.hdr_visions_paper_white);
     fprintf(f, "stick_deadzone = %d\n", g_settings.stick_deadzone);
-    fprintf(f, "launcher_lang = %s\n", g_settings.ui_lang ? "en" : "es");  // (the launcher's key: kept when the game saves)
+    fprintf(f, "launcher_lang = %s\n", xcde_ui_lang_code(g_settings.ui_lang));  // (the launcher's key: kept when the game saves)
     fprintf(f, "skip_launcher = %d\n", g_settings.skip_launcher);
     fprintf(f, "cutscenes = %s\n", g_settings.cutscene_mode == 1 ? "30" : g_settings.cutscene_mode == 2 ? "30fg" : "same");
     fprintf(f, "gpu_index = %d\ngpu_profile = %s\ngpu_gpl = %s\nocclusion = %s\ngpu_memory_budget = %d\n",
