@@ -15,6 +15,7 @@
 #include "../nvn/nvn.h"
 #include "../nvn/renderer.h"
 #include "../settings.h"
+#include "../ui/i18n.h"  // [XCDE] HUD toasts in the player's UI language
 #include "../input_bind.h"
 
 enum {
@@ -552,10 +553,10 @@ void input_handle_event(const SDL_Event *e) {
             extern void menu_toast(const char *msg);
             g_settings.hide_hud = !g_settings.hide_hud;
             char msg[96];
-            const char *k = xcde_hotkey_label(g_settings.hotkey_hud, XCDE_KEY_F4, g_settings.ui_lang != 0);
+            const char *k = xcde_ui_text(g_settings.ui_lang, xcde_hotkey_label(g_settings.hotkey_hud, XCDE_KEY_F4));
             snprintf(msg, sizeof msg, g_settings.hide_hud
-                ? (g_settings.ui_lang ? "HUD hidden (%s to restore)" : "HUD oculto (%s para mostrar)")
-                : (g_settings.ui_lang ? "HUD visible" : "HUD visible"), k);
+                ? (xcde_ui_text(g_settings.ui_lang, "HUD hidden (%s to restore)"))
+                : (xcde_ui_text(g_settings.ui_lang, "HUD visible")), k);
             menu_toast(msg);
         }
         if (e->key.scancode < SDL_SCANCODE_COUNT) keys_down[e->key.scancode] = e->type == SDL_EVENT_KEY_DOWN;

@@ -8,7 +8,7 @@
 # The game objects (build/obj) come from scripts/build_boot.sh. The window build of main_boot gets -DXCDE_GFX.
 cd "$(dirname "$0")/.."
 Z=".venv/Scripts/python -m ziglang cc"
-CF="-O1 -march=x86_64_v2 -fno-strict-aliasing -fvisibility=hidden -Iruntime -Iruntime/nvn -Ithird_party -I/c/msys64/ucrt64/include -w"
+CF="-O1 -march=x86_64_v2 -fno-strict-aliasing -fvisibility=hidden -Iruntime -Iruntime/nvn -Ithird_party -Ibuild/inc -I/c/msys64/ucrt64/include -w"
 RT="loader dispatch kernel ipc fnprof log platform/windows services/fs services/romfs_virtual services/game_files services/am services/acc services/time
     services/hid_set services/kbicons services/misc services/audio services/hwopus hle/heaps hle/pl hle/vi hle/nvn_boot hle/fibers hle/input hle/party hle/dpad_shortcuts
     hle/bindings hle/movie hle/framepace hle/foliage_distance hle/foliage_pool hle/graphics hle/cheats_options hle/cheats_combat hle/cheats_rewards hle/cheats_enemy_health hle/overflow_stash hle/title_exit hle/system_exit hle/desktop_exit_caption hle/expanded_saves hle/expanded_save_scan hle/quickstep_native hle/quickstep_picker hle/quickstep_save hle/quickstep_slot hle/quickstep_stats hle/quickstep_stats_ui hle/quickstep_ui_memory hle/collision_bvh hle/achievements host/rl_achievements_sdk host/stubs host/settings_ini host/gamelib_static host/main_boot diag/diag diag/sampler diag/watchdog
@@ -22,6 +22,7 @@ fail=0
 # (`scripts/build_rt_gfx.sh nvn/maxwell/translate` + relink). A stale precompile_sig.o would claim the shader cache is
 # current after a translator edit; the old exe-size stamp caught that.
 .venv/Scripts/python tools/build/shader_sig.py --out build/inc/shader_sig.h || fail=1
+.venv/Scripts/python tools/build/gen_ui_strings.py translations/ui/strings.tsv build/inc/ui_strings.h || fail=1  # [XCDE] embedded UI catalog
 for f in $RT; do
   pick "$f" || continue
   o=build/rt/$(echo $f | tr / _).o; extra=""
@@ -63,13 +64,13 @@ if pick ui/menu; then
   for f in $I/imgui.cpp $I/imgui_draw.cpp $I/imgui_tables.cpp $I/imgui_widgets.cpp $I/backends/imgui_impl_vulkan.cpp \
            runtime/nvn/vulkan/imgui_glue.cpp runtime/ui/menu_vk.cpp; do
     .venv/Scripts/python -m ziglang c++ -c $f -o build/nvn/ui_$(basename ${f%.cpp}).o -std=c++17 -O1 -march=x86_64_v2 \
-      -fvisibility=hidden -Iruntime -Iruntime/nvn -Iruntime/nvn/vulkan -I$I -I$I/backends -idirafter /c/msys64/ucrt64/include -w \
+      -fvisibility=hidden -Iruntime -Iruntime/nvn -Iruntime/nvn/vulkan -Ibuild/inc -I$I -I$I/backends -idirafter /c/msys64/ucrt64/include -w \
       || { echo "FAIL $f"; fail=1; }
   done
 fi
 # [XCDE] NVIDIA DLSS through Streamline (C++ headers, third_party/streamline, MIT)
 if pick nvn/vulkan/dlss; then
-  .venv/Scripts/python -m ziglang c++ -c runtime/nvn/vulkan/dlss.cpp -o build/nvn/nvn_vulkan_dlss.o -std=c++17     -O1 -march=x86_64_v2 -fvisibility=hidden -Iruntime -Iruntime/nvn -Ithird_party/streamline/include -idirafter /c/msys64/ucrt64/include -w     || { echo "FAIL nvn/vulkan/dlss"; fail=1; }
+  .venv/Scripts/python -m ziglang c++ -c runtime/nvn/vulkan/dlss.cpp -o build/nvn/nvn_vulkan_dlss.o -std=c++17     -O1 -march=x86_64_v2 -fvisibility=hidden -Iruntime -Iruntime/nvn -Ibuild/inc -Ithird_party/streamline/include -idirafter /c/msys64/ucrt64/include -w     || { echo "FAIL nvn/vulkan/dlss"; fail=1; }
 fi
 # [XCDE] Vulkan Memory Allocator (header-only, MSYS2 vulkan-memory-allocator) and the path helpers: built here with the
 # same baseline CPU as everything else. (Built by hand before: vma.o carried AVX-512 from the build PC's CPU, so the

@@ -9,6 +9,7 @@
 #include "audio_options.h"  // [XCDE] audio output channel mode (auto / stereo / 5.1)
 #include "hotkeys.h"        // [XCDE] customizable overlay / party / screenshot / HUD hotkeys
 #include "dpad_actions.h"   // [XCDE] GitHub #375: customizable Left/Right D-pad actions during exploration
+#include "ui_locale.h"      // [XCDE] UI language registry (launcher_lang values; XCDE_UI_* enum)
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -110,7 +111,7 @@ typedef struct {
     int upscale_quality; // [XCDE] UQ_*: FSR 3 / DLSS render size (xcde.ini upscale_quality = native|quality|balanced|performance|ultra)
     bool frame_gen;      // [XCDE] FSR 3 / DLSS frame generation (xcde.ini frame_gen = 0/1)
     float upscale_sharpness; // [XCDE] RCAS strength 0 (off) .. 1 (max); < 0: each upscaler's own default (xcde_sharpness)
-    int ui_lang;         // [XCDE] launcher and F1-menu language: 0 Spanish, 1 English (xcde.ini launcher_lang = es | en)
+    int ui_lang;         // [XCDE] launcher and F1-menu language (an XCDE_UI_* index; xcde.ini launcher_lang = en | es | ja | ...)
     int stick_deadzone;  // [XCDE] % of the stick's travel read as centred (xcde.ini stick_deadzone = 0-30, default 0: raw)
     int cutscene_mode;   // [XCDE] T224: 0 cutscenes at the FPS setting, 1 at 30, 2 at 30 + FSR 3 frame generation (xcde.ini cutscenes = same|30|30fg)
     int gpu_index;       // Vulkan enumerated physical-device index; -1 = automatic (restart required)
