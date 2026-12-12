@@ -1,6 +1,6 @@
 // Monado launcher: edits xcde.ini (graphics, scaling, controls, audio, language) and starts the game.
 // Standalone (SDL3 + Dear ImGui with the SDL renderer); the game reads the same file when its window opens
-// (runtime/host/settings_ini.c). Build: tools/launcher/build.sh. Run: "Play Monado.bat" at the repository root.
+// (runtime/host/settings_ini.c). Build: tools/launcher/build.sh. Run: build/xcde_launcher.exe directly.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <ctype.h>
@@ -2451,8 +2451,8 @@ static void tab_diagnostics() {
     }
     ImGui::TextWrapped("%s",g.ui_lang ? "Gameplay compatibility is verified per GPU and driver. Capability detection alone is not certification." :
         "La compatibilidad jugable se comprueba por GPU y controlador. Detectar capacidades no certifica el juego.");
-    ImGui::TextWrapped("%s",g.ui_lang ? "Frame metrics: start using Play Monado (performance metrics).bat. Reports distinguish native FPS, GPU work and waits." :
-        "Metricas: inicia con Play Monado (performance metrics).bat. El informe distingue FPS nativos, trabajo GPU y esperas.");
+    ImGui::TextWrapped("%s",g.ui_lang ? "Frame metrics: start the launcher with --metrics (or add XCDE_METRICS=build/native_metrics.csv above). Reports distinguish native FPS, GPU work and waits." :
+        "Metricas: inicia el lanzador con --metrics (o añade XCDE_METRICS=build/native_metrics.csv arriba). El informe distingue FPS nativos, trabajo GPU y esperas.");
 }
 
 static void tab_graphics() {
@@ -3410,6 +3410,18 @@ int main(int argc, char **argv) {
     bool shot_pc = shot && argc > 4 && !strcmp(argv[4], "precompile");  // (... <tab> precompile: the bar after ~5 s of a run)
     bool force_launcher = false;
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--launcher")) force_launcher = true;
+    // Diagnostic modes (formerly the "Play Monado (performance metrics).bat" / "(stutter diagnostics).bat"
+    // wrappers): setting the variables here, the launcher starts the game the same way with no wrapper file.
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--metrics")) {
+            SDL_CreateDirectory(path("build").c_str());
+            env_set_u8("XCDE_METRICS", path("build/native_metrics.csv"));
+        } else if (!strcmp(argv[i], "--stutter-diagnostics")) {
+            env_set_u8("XCDE_HITCH_SAMPLE", "1");
+            env_set_u8("XCDE_SAMPLE_HZ", "500");
+            env_set_u8("XCDE_SAMPLE_CALLERS", "1");
+        }
+    }
 #ifdef _WIN32
     g_llog = xcde_utf8_fopen((g_root + "\\build\\launcher.log").c_str(), "w");
     SetUnhandledExceptionFilter(crash_filter);

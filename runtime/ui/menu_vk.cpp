@@ -516,7 +516,7 @@ static const char *const k_en[][2] = {
     {"Volumen", "Volume"}, {"Audio de los vídeos (al reiniciar)", "Video sound (after a restart)"},
     {"Velocidad al correr", "Run speed"}, {"Velocidad al escalar", "Climbing speed"}, {"Normal (x1)", "Normal (x1)"}, {"Rápida (x1.5)", "Fast (x1.5)"},
     {"Muy rápida (x2)", "Very fast (x2)"}, {"Controles", "Controls"}, {"Trucos", "Cheats"},
-    {"La asignación de teclas y botones se cambia en el launcher (Play Monado.bat), pestaña Controles.",
+    {"La asignación de teclas y botones se cambia en el launcher, pestaña Controles.",
      "Keys and buttons are remapped in the launcher, Controls tab."},
     {"GPU / Vulkan", "GPU / Vulkan"}, {"Adaptador Vulkan activo", "Active Vulkan adapter"},
     {"Índice de GPU (-1 = automático)", "GPU index (-1 = automatic)"},
