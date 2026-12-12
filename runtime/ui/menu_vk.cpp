@@ -1839,8 +1839,29 @@ static void overlay_build_fonts(float font_h, float scale) {
                                                          io.Fonts->GetGlyphRangesDefault());  // (overlay FPS)
         else
             io.Fonts->AddFontDefault();
+        // The skinned menu renders through overlay_font (the game font's glyphs as custom rects, seeded with only
+        // U+FFFD), so the merges above into the primary font never reached it: codepoints outside the game font
+        // (Cyrillic UI text, CJK) showed as '?'. Merge the same fallbacks into the skin faces too (the callback
+        // runs while each face is the atlas's last font); custom-rect game glyphs still win overlaps at build.
+        static ImWchar ranges_ja_buf[8192] = {};
+        const ImWchar *ranges_ja = xcde_ui_glyph_ranges_for_locale(XCDE_UI_JA, ranges_ja_buf, (int)(sizeof ranges_ja_buf / sizeof *ranges_ja_buf))
+            ? ranges_ja_buf : io.Fonts->GetGlyphRangesJapanese();  // (catalog characters for the skin face, as for Chinese)
+        auto merge_skin_fallbacks = [&]() {
+            if (font_path) {
+                ImFontConfig m;
+                m.MergeMode = true;
+                m.GlyphRanges = ranges_latin;
+                io.Fonts->AddFontFromFileTTF(font_path, font_px, &m);
+            }
+            merge_cjk(ja_fonts, sizeof ja_fonts / sizeof *ja_fonts,
+                      g_settings.ui_lang == XCDE_UI_JA ? ranges_ja : ranges_endonym, "ja");
+            merge_cjk(zh_fonts, sizeof zh_fonts / sizeof *zh_fonts,
+                      g_settings.ui_lang == XCDE_UI_ZH_TW ? ranges_zh : ranges_endonym, "zh-TW");
+            merge_cjk(zh_fonts, sizeof zh_fonts / sizeof *zh_fonts,
+                      g_settings.ui_lang == XCDE_UI_ZH_CN ? ranges_cn : ranges_endonym, "zh-CN");
+        };
+        overlay_load_skin(*io.Fonts, font_px, merge_skin_fallbacks);
     }
-    overlay_load_skin(*io.Fonts, font_px);
     io.FontGlobalScale = 1.f / scale;
     overlay_font_scale = scale;
 }
