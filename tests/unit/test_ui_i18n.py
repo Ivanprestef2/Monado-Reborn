@@ -211,6 +211,11 @@ class UiCatalog(unittest.TestCase):
             self.assertIn("xcde_ui_glyph_ranges_for_locale(XCDE_UI_ZH_CN", source)
             self.assertIn("msjh", source)
             self.assertIn("0x0400", source)  # (Cyrillic in the primary ranges, so the Russian endonym renders in every language)
+        # (the direct-compile validation entry point must generate the header and put build/inc on its include path,
+        # or its compiles of the i18n.h consumers fail with ui_strings.h not found - the Windows CI job)
+        validate_port = (ROOT / "tools/diag/validate_port.py").read_text(encoding="utf-8")
+        self.assertIn("gen_ui_strings.py", validate_port)
+        self.assertIn("-Ibuild/inc", validate_port)
 
     def test_language_pick_applies_with_the_font_rebuild(self):
         # The launcher rebuilds the font atlas at the top of the frame after g.ui_lang changes. Writing the combo
