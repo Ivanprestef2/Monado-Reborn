@@ -254,9 +254,6 @@ def tree_size(path):
     return stats(path, True)[1]
 
 
-CLEAN_BAT = '@echo off\r\nrem Monado: borra lo que es de ESTA PC (cache de shaders/pipelines, reportes de crash, logs).\r\nrem Corre esto antes de mover o copiar la carpeta a otra PC. NO toca save\\, xcde.ini / xcde_env.ini ni el juego.\r\ncd /d "%~dp0"\r\necho.\r\necho  Se borrara: cache\\  crash\\  y los .log de build\\\r\necho  (Las partidas en save\\ y los ajustes NO se tocan. En esta PC tendras que volver a pulsar "Precompile shaders".)\r\nchoice /m " Continuar"\r\nif errorlevel 2 exit /b 0\r\nif exist "cache" rmdir /s /q "cache"\r\nif exist "crash" rmdir /s /q "crash"\r\ndel /q "build\\*.log" 2>nul\r\necho.\r\necho  Listo.\r\npause\r\n'
-
-
 def copy_launcher_manifest(out):
     """recomplauncher.json goes at the top of a published package (next to build/ and data/), as it is in the
     repository. It carries no version: RecompLauncher runs the prepare step again after every new release by itself,
@@ -340,6 +337,8 @@ def main():
     os.makedirs(os.path.join(out, 'build'), exist_ok=True)
     copy_legal(out)
     for e in exes:
+        if a.release and os.path.basename(e) == 'xcde_launcher.exe':
+            continue  # (the release entry point is the top-level Monado.exe copy below)
         shutil.copy2(e, os.path.join(out, 'build', os.path.basename(e)))
     for d in build_dlls:  # DLSS / FSR 3 / FSR 4 (amd_fidelityfx_upscaler_vk.dll) / Reflex / SDL...: loaded by name at run time
         shutil.copy2(d, os.path.join(out, 'build', os.path.basename(d)))
@@ -362,8 +361,8 @@ def main():
     # Top-level double-click entry point: a copy of the launcher as Monado.exe, with the DLLs IT needs beside
     # it (the loader searches the exe's own folder; the game's DLLs stay in build/). Launched from the top
     # folder, the launcher takes that folder as its root and finds build/xcde.exe by its beside-the-exe fallback.
-    shutil.copy2(os.path.join(out, 'build', 'xcde_launcher.exe'), os.path.join(out, 'Monado.exe'))
-    launcher_found, _ = collect_dlls([os.path.join(out, 'build', 'xcde_launcher.exe')], search, skip, msvc, is_msvc_runtime)
+    shutil.copy2('build/xcde_launcher.exe', os.path.join(out, 'Monado.exe'))
+    launcher_found, _ = collect_dlls([os.path.join(out, 'Monado.exe')], search, skip, msvc, is_msvc_runtime)
     for low, p in sorted(launcher_found.items()):
         dst = os.path.join(out, os.path.basename(p))
         if not os.path.exists(dst):
@@ -406,13 +405,17 @@ def main():
         if os.path.isfile(settings) and not a.release:
             shutil.copy2(settings, os.path.join(out, settings))
     if not a.release:  # (a release download is not a folder being moved to another PC)
-        with open(os.path.join(out, 'Limpiar Monado.bat'), 'w', newline='') as f:
-            f.write(CLEAN_BAT)
+        shutil.copy2(os.path.join(REPO, 'Limpiar Monado.bat'), os.path.join(out, 'Limpiar Monado.bat'))
 
-    # check: everything the copied programs import is either in build\ or a Windows system DLL
-    got, still = collect_dlls([os.path.join(out, 'build', os.path.basename(e)) for e in exes] +
-                              [os.path.join(out, 'build', os.path.basename(d)) for d in build_dlls],
+    # check: everything the copied programs import is beside them (build\, or the top folder for
+    # Monado.exe) or a Windows system DLL
+    build_programs = [os.path.join(out, 'build', 'xcde.exe')]
+    if not a.release:
+        build_programs.append(os.path.join(out, 'build', 'xcde_launcher.exe'))
+    got, still = collect_dlls(build_programs + [os.path.join(out, 'build', os.path.basename(d)) for d in build_dlls],
                               [os.path.join(out, 'build')], skip)
+    _, still_root = collect_dlls([os.path.join(out, 'Monado.exe')], [out], skip)
+    still = set(still) | set(still_root)
     unresolved = sorted(set(still))
     if unresolved:
         print('WARNING: not found in the portable folder (and not in System32): ' + ', '.join(unresolved))
