@@ -534,7 +534,12 @@ static bool mv_bind_vset(VkCommandBuffer cb, const MvDrawRec *d, VkPipelineLayou
         nw++;
     }
     if (pr->push_set == 0 && g_vk.cmd_push_descriptor_set) {
-        if (nw) g_vk.cmd_push_descriptor_set(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, nw, wr);
+        // [XCDE] GitHub #436: queue the push like every other vkCmd* in this pass. Calling the raw driver
+        // function here recorded into cb on the producer thread while the vkq record thread replayed the
+        // queued commands into the same buffer: two threads in the driver on one VkCommandBuffer, which
+        // faulted inside nvoglv64 (also #437 on the record thread and #438 on this thread). The q_ wrapper
+        // queues in order when vkq is on and calls fn directly when it is off.
+        if (nw) q_vkCmdPushDescriptorSetKHR(g_vk.cmd_push_descriptor_set, cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, nw, wr);
         return true;
     }
     VkDescriptorSet ds = vk_alloc_set(pr->set_layout[0]);

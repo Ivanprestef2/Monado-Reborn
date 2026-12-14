@@ -604,3 +604,18 @@ Review follow-ups on the two commits above (the Windows runtime is still not exe
   for this change (separate commit): the emitted CFG is unchanged — only the callee name at the memcpy
   PLT expansions — so the profile's per-function control-flow hashes still match and its counts still
   apply; a full retrain on Linux remains advisable at the next training round.
+
+## 2026-12-14 - crash in the NVIDIA driver from the T228 object-MV pass (#436)
+
+- Release 21.0.0 crashed inside nvoglv64 a few seconds to minutes into a session (write to a
+  small/garbage address): #436 on the render thread, #437 on the vkq record thread and #438 on the
+  render thread again, with `vk_tmp_obj_mv_pass` as the caller. The pre-release worked.
+- Cause: `mv_bind_vset` (`runtime/nvn/vulkan/obj_mv.inc`) pushed the vertex descriptor set by calling
+  the raw driver `vkCmdPushDescriptorSetKHR` on the producer thread, bypassing the vkq deferred
+  recording queue every other command in the pass goes through. While the record thread replayed the
+  queued commands into the same `VkCommandBuffer`, the producer entered the driver on it too: two
+  threads on one command buffer corrupted the driver's recording state until it faulted.
+- Fix: route the push through `q_vkCmdPushDescriptorSetKHR` like `post.c` and the rest of `exec.c`
+  (queued in order with vkq on, a direct call with it off). Guarded by
+  `tests/unit/test_vkq_push_descriptor_contract.py`, which fails on any raw
+  `cmd_push_descriptor_set(cb, ...)` recording call left in the Vulkan backend.
