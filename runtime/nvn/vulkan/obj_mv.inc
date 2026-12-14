@@ -659,6 +659,17 @@ void vk_tmp_obj_mv_pass(VkCommandBuffer cb, VkImageView mv_view, TexBackend *dep
     for (int i = 0; i < mv_ndraws; i++) {
         const MvDrawRec *d = &mv_draws[i];
         if (pos_used + d->slots > MV_POS_CAP) break;
+        // [XCDE] #439 diagnostics: env bisection knobs (remove with the trace notes)
+        static int mv_max = -1, mv_nogm = 0, mv_noinst = 0;
+        if (mv_max < 0) {
+            const char *e;
+            mv_max = (e = getenv("XCDE_TMP_OBJ_MV_MAX")) ? atoi(e) : (1 << 30);
+            mv_nogm = getenv("XCDE_TMP_OBJ_MV_NOGM") != NULL;
+            mv_noinst = getenv("XCDE_TMP_OBJ_MV_NOINST") != NULL;
+        }
+        if (i >= mv_max) break;
+        if (mv_nogm && d->pr->vi->uses_gmem) continue;
+        if (mv_noinst && d->inst > 1) continue;
         MvVsEntry *ve = mv_get_vs(d->pr);
         if (!ve || !ve->vs || !ve->layout) continue;
         VkPipeline pipe = mv_get_pipe(d->pp, ve, depth->format);
@@ -743,8 +754,8 @@ void vk_tmp_obj_mv_pass(VkCommandBuffer cb, VkImageView mv_view, TexBackend *dep
         uint32_t pc[8] = {cur_off, d->slots, prev_off, prev_count, d->base_vert, d->base_inst, d->vert_stride, flags};
         // [XCDE] #439 diagnostics (LARECOMP_VK_DEVLOST_TRACE=1): one note per replayed draw, dumped on device
         // loss -- with LARECOMP_SYNC_SUBMIT=1 the last notes are this pass's draws, faulting draw included.
-        dl_note("mv %d vs %llx mode%u cnt%u ic%u inst%u bv%d bvert%u vstr%u slots%u cur%u prev%u/%u ubo%x dyn%x gm%d",
-                i, (unsigned long long)d->pr->code[0], d->mode, d->count, icount, d->inst, d->base_vertex,
+        dl_note("mv %d vs %llx mode%u cnt%u ic%u inst%u bi%u bv%d bvert%u vstr%u slots%u cur%u prev%u/%u ubo%x dyn%x gm%d",
+                i, (unsigned long long)d->pr->code[0], d->mode, d->count, icount, d->inst, d->base_inst, d->base_vertex,
                 d->base_vert, d->vert_stride, d->slots, cur_off, prev_off, prev_count, d->ubo_mask,
                 d->pr->vi->cbuf_dynamic, d->pr->vi->uses_gmem);
         {
@@ -753,8 +764,9 @@ void vk_tmp_obj_mv_pass(VkCommandBuffer cb, VkImageView mv_view, TexBackend *dep
             for (uint32_t sm = d->used_streams & 0x1ffffu; sm && so < 100; ) {
                 int s = __builtin_ctz(sm);
                 sm &= sm - 1u;
-                so += snprintf(sb + so, sizeof sb - (size_t)so, " s%d:%p+%llu/%llu", s, (void *)vb_bufs[s],
-                               (unsigned long long)vb_offs[s], (unsigned long long)vb_szs[s]);
+                so += snprintf(sb + so, sizeof sb - (size_t)so, " s%d:g%llx+%llu/%llu:%u/%u", s,
+                               (unsigned long long)d->vbuf[s].addr, (unsigned long long)vb_offs[s],
+                               (unsigned long long)vb_szs[s], d->pp->k.stride[s], d->pp->k.divisor[s]);
             }
             dl_note("%s ibuf %p+%llu", sb, (void *)ib.buf, (unsigned long long)ib.off);
         }
