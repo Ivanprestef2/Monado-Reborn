@@ -653,6 +653,8 @@ void vk_tmp_obj_mv_pass(VkCommandBuffer cb, VkImageView mv_view, TexBackend *dep
         .pDepthAttachment = &da,
     };
     vkCmdBeginRendering(cb, &ri);
+    dl_note("tmp_obj_mv pass: %d draws %ux%u depthfmt %x pos %p/%p prev %d reset %d", mv_ndraws, rw, rh,
+            (unsigned)depth->format, (void *)mv_pos_buf[prev_slot], (void *)mv_pos_buf[cur_slot], have_prev, reset);
 
     for (int i = 0; i < mv_ndraws; i++) {
         const MvDrawRec *d = &mv_draws[i];
@@ -739,6 +741,23 @@ void vk_tmp_obj_mv_pass(VkCommandBuffer cb, VkImageView mv_view, TexBackend *dep
             mv_next_map[next_n++] = (MvPrevSlot){d->key, cur_off, d->slots};
 
         uint32_t pc[8] = {cur_off, d->slots, prev_off, prev_count, d->base_vert, d->base_inst, d->vert_stride, flags};
+        // [XCDE] #439 diagnostics (LARECOMP_VK_DEVLOST_TRACE=1): one note per replayed draw, dumped on device
+        // loss -- with LARECOMP_SYNC_SUBMIT=1 the last notes are this pass's draws, faulting draw included.
+        dl_note("mv %d vs %llx mode%u cnt%u ic%u inst%u bv%d bvert%u vstr%u slots%u cur%u prev%u/%u ubo%x dyn%x gm%d",
+                i, (unsigned long long)d->pr->code[0], d->mode, d->count, icount, d->inst, d->base_vertex,
+                d->base_vert, d->vert_stride, d->slots, cur_off, prev_off, prev_count, d->ubo_mask,
+                d->pr->vi->cbuf_dynamic, d->pr->vi->uses_gmem);
+        {
+            char sb[128] = "mv str";
+            int so = 6;
+            for (uint32_t sm = d->used_streams & 0x1ffffu; sm && so < 100; ) {
+                int s = __builtin_ctz(sm);
+                sm &= sm - 1u;
+                so += snprintf(sb + so, sizeof sb - (size_t)so, " s%d:%p+%llu/%llu", s, (void *)vb_bufs[s],
+                               (unsigned long long)vb_offs[s], (unsigned long long)vb_szs[s]);
+            }
+            dl_note("%s ibuf %p+%llu", sb, (void *)ib.buf, (unsigned long long)ib.off);
+        }
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ve->layout, 1, 1, &set1, 0, NULL);
         vkCmdPushConstants(cb, ve->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
@@ -763,6 +782,7 @@ void vk_tmp_obj_mv_pass(VkCommandBuffer cb, VkImageView mv_view, TexBackend *dep
         }
         drawn++;
     }
+    dl_note("tmp_obj_mv pass end: %d/%d drawn, %d matched, %u pos used", drawn, mv_ndraws, matched, pos_used);
 
     vkCmdEndRendering(cb);
     vk_full_barrier(cb);
