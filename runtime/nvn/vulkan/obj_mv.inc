@@ -451,23 +451,63 @@ static void mv_record_scene_draw(Prog *pr, Pipe *pp, const PipeKey *kp, bool use
     for (uint32_t um = d->ubo_mask; um; ) {
         int k = __builtin_ctz(um);
         um &= um - 1u;
-        uint32_t need = pr->vi->cbuf_size[k];
-        if (need < 16) need = 16;
-        if (pr->vi->cbuf_dynamic & (1u << k)) {
-            uint64_t bs = (k >= 3 && k - 3 < 14) ? st.ubuf[0][k - 3].size : 0;
-            if (bs > need) need = bs > 16384 ? 16384 : (uint32_t)bs;
+        // Mirror cbuf_info() (what the original draw binds), or the replayed
+        // vertex shader runs on different inputs than the scene draw: cb0 is
+        // the host-built driver buffer holding the storage-buffer table
+        // (character shaders LDG their matrices through slot 0), cb1 the
+        // compiler constants stored after the shader code, cb2 zeros, and
+        // cb3+ the bound guest range (a dynamic cbuf binds its whole range
+        // up to 64 KiB, matching the declared array). Zeroing cb0/cb1 and
+        // capping dynamic cbufs at 16 KiB fed the replay garbage pointers
+        // and short UBOs and faulted the GPU (#439).
+        uint32_t need = pr->vi->cbuf_size[k] ? pr->vi->cbuf_size[k] : 256;
+        const uint8_t *srcp = NULL;
+        uint32_t srcn = 0;
+        uint8_t drv0[0x800];
+        if (k == 0) {
+            if (need > 0x800) need = 0x800;
+            memset(drv0, 0, sizeof drv0);
+            for (int i = 0; i < 16; i++) {
+                uint32_t *e = (uint32_t *)(drv0 + 0x110 + 16 * i);
+                uint64_t a = st.sbuf[0][i].addr, sz = st.sbuf[0][i].size;
+                if (cw_novr != 0 && a) a = cw_remap_storage(a, &sz);
+                e[0] = (uint32_t)a;
+                e[1] = (uint32_t)(a >> 32);
+                e[2] = (uint32_t)sz;
+            }
+            srcp = drv0;
+            srcn = need;
+        } else if (k == 1) {
+            NvnShaderStage *ss = &st.program->stages[0];
+            uint64_t sz1 = ss->const_size ? ss->const_size : 16;
+            if (sz1 < pr->vi->cbuf_size[1]) sz1 = pr->vi->cbuf_size[1];
+            need = sz1 > 0x10000 ? 0x10000 : (uint32_t)sz1;
+            if (ss->code_addr) {
+                uint64_t ga = ss->code_addr + ss->const_offset;
+                if (ga >= HEAP_BASE && ga - HEAP_BASE + need <= gmem_size) {
+                    srcp = (const uint8_t *)(uintptr_t)ga;
+                    srcn = need;
+                }
+            }
+        } else if (k >= 3 && k - 3 < 14) {
+            Range r = st.ubuf[0][k - 3];
+            if ((pr->vi->cbuf_dynamic & (1u << k)) && r.size && need < r.size)
+                need = r.size > 0x10000 ? 0x10000 : (uint32_t)r.size;
+            if (r.addr >= HEAP_BASE && r.size > 0 && r.addr - HEAP_BASE < gmem_size) {
+                srcp = (const uint8_t *)(uintptr_t)r.addr;
+                srcn = r.size < need ? (uint32_t)r.size : need;
+            }
         }
-        if (need > 16384) need = 16384;
+        if (need < 16) need = 16;
         need = (need + 15u) & ~15u;
         if (mv_ubo_used + need > MV_UBO_ARENA_SZ) { mv_ubo_used = ubo_mark; return; }
         d->ubo_off[k] = mv_ubo_used;
         d->ubo_sz[k] = need;
         uint8_t *dst = mv_ubo_arena + mv_ubo_used;
         mv_ubo_used += need;
-        Range r = (k >= 3 && k - 3 < 14) ? st.ubuf[0][k - 3] : (Range){0};
-        if (r.addr >= HEAP_BASE && r.size > 0) {
-            uint32_t cp = r.size < need ? (uint32_t)r.size : need;
-            memcpy(dst, (const void *)(uintptr_t)r.addr, cp);
+        if (srcp) {
+            uint32_t cp = srcn < need ? srcn : need;
+            memcpy(dst, srcp, cp);
             if (cp < need) memset(dst + cp, 0, need - cp);
         } else {
             memset(dst, 0, need);
@@ -514,9 +554,15 @@ static bool mv_bind_vset(VkCommandBuffer cb, const MvDrawRec *d, VkPipelineLayou
                 VkSpan sp = vk_transient_copy(mv_ubo_arena + d->ubo_off[k], d->ubo_sz[k], 256);
                 bi[nw] = (VkDescriptorBufferInfo){sp.buf, sp.off, d->ubo_sz[k]};
             } else {
-                static const uint8_t z[256];
-                VkSpan sp = vk_transient_copy(z, sizeof z, 256);
-                bi[nw] = (VkDescriptorBufferInfo){sp.buf, sp.off, sizeof z};
+                // No snapshot for this binding (not in the shader's cbuf
+                // mask): bind zeros over the declared size, never a short
+                // buffer the shader could read past (#439).
+                uint32_t zsz = pr->vi->cbuf_size[k];
+                if (zsz < 256) zsz = 256;
+                if (zsz > 0x10000) zsz = 0x10000;
+                VkSpan sp = vk_transient(zsz, 256);
+                memset(sp.ptr, 0, zsz);
+                bi[nw] = (VkDescriptorBufferInfo){sp.buf, sp.off, zsz};
             }
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && b->binding == GMEM_BUFFER_INDEX) {
             if (!gmem_buf) return false;
