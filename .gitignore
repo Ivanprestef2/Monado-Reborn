@@ -52,3 +52,6 @@ Thumbs.db
 
 # Local skin built from extracted game textures.
 /overlay-skin.bin
+
+# Local draft release notes.
+/RELEASE_NOTES*.md
