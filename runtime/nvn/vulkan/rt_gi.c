@@ -31,6 +31,7 @@ typedef struct {
 typedef struct {
     VkDevice dev;
     RtTestVkDispatch dispatch;
+    bool compute_subgroup32;
 } RtTestVkG;
 
 extern RtTestVkG g_vk;
@@ -68,6 +69,9 @@ extern void rt_test_destroy_image(VkImage img, VmaAllocation mem);
 // Scalar layout: current lights, daylight, count, squared light ranges, secondary lights,
 // plus persistent world-space cache (pos/col, meta, vel).
 #define RT_LIGHT_GRID_BYTES (RT_LIGHT_GRID_COUNT * 64u + (2u + RT_LIGHT_GRID_COUNT) * 4u + RT_LIGHT_CACHE_COUNT * 64u)
+#define RT_GI_HIT_ITEM_BYTES 112u
+#define RT_GI_HIT_HDR_BYTES 20u
+#define RT_GI_HIT_CAP 1048576u
 
 typedef struct {
     VkImage img;
@@ -113,6 +117,10 @@ struct RtGi {
     VkShaderModule module;
     VkPipelineLayout layout;
     VkPipeline pipe, local_pipe, shadow_trace_pipe;
+    VkPipeline trace_pipe, shade_pipe;
+    VkBuffer hit_buf;
+    VmaAllocation hit_mem;
+    uint32_t hit_cap;
 
     VkDescriptorSetLayout shadow_dn_dsl;
     VkPipelineLayout shadow_dn_pl;
@@ -260,6 +268,20 @@ static void rt_gi_destroy_pipeline(RtGi *g) {
             g->shadow_dn_pools[i] = VK_NULL_HANDLE;
         }
     }
+    if (g->shade_pipe != VK_NULL_HANDLE) {
+        vkDestroyPipeline(g_vk.dev, g->shade_pipe, NULL);
+        g->shade_pipe = VK_NULL_HANDLE;
+    }
+    if (g->trace_pipe != VK_NULL_HANDLE) {
+        vkDestroyPipeline(g_vk.dev, g->trace_pipe, NULL);
+        g->trace_pipe = VK_NULL_HANDLE;
+    }
+    if (g->hit_buf != VK_NULL_HANDLE) {
+        RT_DESTROY_BUFFER(g->hit_buf, g->hit_mem);
+        g->hit_buf = VK_NULL_HANDLE;
+        g->hit_mem = NULL;
+        g->hit_cap = 0u;
+    }
     if (g->shadow_trace_pipe != VK_NULL_HANDLE) {
         vkDestroyPipeline(g_vk.dev, g->shadow_trace_pipe, NULL);
         g->shadow_trace_pipe = VK_NULL_HANDLE;
@@ -331,23 +353,23 @@ static bool rt_gi_ensure_pipeline(RtGi *g, RtScene *scene, RtDdgi *ddgi) {
         return false;
     }
 
-    VkDescriptorSetLayoutBinding lb = {
-        .binding = 0u,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .descriptorCount = 1u,
-        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+    VkDescriptorSetLayoutBinding lb[2] = {
+        { .binding = 0u, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+          .descriptorCount = 1u, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT },
+        { .binding = 1u, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+          .descriptorCount = 1u, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT },
     };
     VkDescriptorSetLayoutCreateInfo ldsl_ci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 1u,
-        .pBindings = &lb,
+        .bindingCount = 2u,
+        .pBindings = lb,
     };
     if (vkCreateDescriptorSetLayout(g_vk.dev, &ldsl_ci, NULL, &g->light_dsl) != VK_SUCCESS) {
         rt_gi_destroy_pipeline(g);
         g->pipe_init_failed = true;
         return false;
     }
-    VkDescriptorPoolSize lps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u };
+    VkDescriptorPoolSize lps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u };
     VkDescriptorPoolCreateInfo lp_ci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .maxSets = 1u,
@@ -370,16 +392,37 @@ static bool rt_gi_ensure_pipeline(RtGi *g, RtScene *scene, RtDdgi *ddgi) {
         g->pipe_init_failed = true;
         return false;
     }
+    // Optional compacted offscreen-hit worklist for split-pass deferred RTGI (falls back to monolithic pipe on OOM).
+    {
+        uint32_t cap = RT_GI_HIT_CAP;
+        VkBufferCreateInfo hci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = (VkDeviceSize)RT_GI_HIT_HDR_BYTES + (VkDeviceSize)cap * RT_GI_HIT_ITEM_BYTES,
+            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        if (vkm_buffer(&hci, &bai, VKM_OPTIONAL, "rt_gi_hits", &g->hit_buf, &g->hit_mem, NULL) == VK_SUCCESS &&
+            g->hit_buf != VK_NULL_HANDLE) {
+            g->hit_cap = cap;
+        } else {
+            g->hit_buf = VK_NULL_HANDLE;
+            g->hit_mem = NULL;
+            g->hit_cap = 0u;
+        }
+    }
     VkDescriptorBufferInfo lbi = { g->light_buf, 0u, RT_LIGHT_GRID_BYTES };
-    VkWriteDescriptorSet lw = {
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = g->light_set,
-        .dstBinding = 0u,
-        .descriptorCount = 1u,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .pBufferInfo = &lbi,
+    VkDescriptorBufferInfo hbi = {
+        g->hit_buf ? g->hit_buf : g->light_buf, 0u,
+        g->hit_buf ? ((VkDeviceSize)RT_GI_HIT_HDR_BYTES + (VkDeviceSize)g->hit_cap * RT_GI_HIT_ITEM_BYTES) : RT_LIGHT_GRID_BYTES,
     };
-    vkUpdateDescriptorSets(g_vk.dev, 1u, &lw, 0u, NULL);
+    VkWriteDescriptorSet lw[2] = {
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->light_set, .dstBinding = 0u,
+          .descriptorCount = 1u, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &lbi },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g->light_set, .dstBinding = 1u,
+          .descriptorCount = 1u, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &hbi },
+    };
+    vkUpdateDescriptorSets(g_vk.dev, 2u, lw, 0u, NULL);
 
     // 2. Light-extract pipeline (Set 0 = scene, Set 1 = light grid SSBO).
     char src[RT_HIT_SHADER_CAPACITY];
@@ -468,6 +511,34 @@ static bool rt_gi_ensure_pipeline(RtGi *g, RtScene *scene, RtDdgi *ddgi) {
         rt_gi_destroy_pipeline(g);
         g->pipe_init_failed = true;
         return false;
+    }
+    // Optional split-pass deferred RTGI pipelines (trace + indirect shade).
+    if (g->hit_buf != VK_NULL_HANDLE) {
+        VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rss = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
+            .requiredSubgroupSize = 32u,
+        };
+        if (rt_shader_source(RT_SHD_RT_GI_TRACE, src, sizeof(src))) {
+            VkShaderModule tm = vk_compile_glsl(src, STAGE_COMPUTE, rt_shader_name(RT_SHD_RT_GI_TRACE));
+            if (tm) {
+                VkComputePipelineCreateInfo tci = cp_ci;
+                tci.stage.module = tm;
+                if (g_vk.compute_subgroup32) tci.stage.pNext = &rss;
+                if (vkCreateComputePipelines(g_vk.dev, VK_NULL_HANDLE, 1u, &tci, NULL, &g->trace_pipe) != VK_SUCCESS)
+                    g->trace_pipe = VK_NULL_HANDLE;
+                vkDestroyShaderModule(g_vk.dev, tm, NULL);
+            }
+        }
+        if (g->trace_pipe != VK_NULL_HANDLE && rt_shader_source(RT_SHD_RT_GI_SHADE, src, sizeof(src))) {
+            VkShaderModule sm = vk_compile_glsl(src, STAGE_COMPUTE, rt_shader_name(RT_SHD_RT_GI_SHADE));
+            if (sm) {
+                VkComputePipelineCreateInfo sci = cp_ci;
+                sci.stage.module = sm;
+                if (vkCreateComputePipelines(g_vk.dev, VK_NULL_HANDLE, 1u, &sci, NULL, &g->shade_pipe) != VK_SUCCESS)
+                    g->shade_pipe = VK_NULL_HANDLE;
+                vkDestroyShaderModule(g_vk.dev, sm, NULL);
+            }
+        }
     }
     if (!rt_shader_source(RT_SHD_LOCAL_LIGHTS, src, sizeof(src))) {
         rt_gi_destroy_pipeline(g);
@@ -983,18 +1054,36 @@ bool rt_gi_record(RtGi *g, VkCommandBuffer cb, RtScene *scene, RtDdgi *ddgi,
         g->raw_layout_ready = true;
     }
 
-    // Finish earlier grid reads and
-    // writes before reusing the buffer, including across command submissions.
-    VkMemoryBarrier2 reuse = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+    // Scope light_buf reuse barrier to the buffer so light extraction can overlap with prior RT passes.
+    VkBufferMemoryBarrier2 lbb = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
         .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = g->light_buf,
+        .offset = 0u,
+        .size = VK_WHOLE_SIZE,
     };
-    VkDependencyInfo reuse_dep = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .memoryBarrierCount = 1, .pMemoryBarriers = &reuse };
-    RT_BARRIER2(cb, &reuse_dep);
+    VkDependencyInfo ldep = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = 1u,
+        .pBufferMemoryBarriers = &lbb,
+    };
+    RT_BARRIER2(cb, &ldep);
+
+    uint64_t tw_th = (uint64_t)g->trace_width * (uint64_t)g->trace_height;
+    uint64_t max_traced = (!g->half_res && ubo->flags[3] != DEBUG_RT_GI_RAW) ? ((tw_th + 1u) / 2u) : tw_th;
+    bool use_split = g->trace_pipe != VK_NULL_HANDLE && g->shade_pipe != VK_NULL_HANDLE &&
+                     g->hit_buf != VK_NULL_HANDLE && (ubo->flags[1] & RT_SCENE_FLAG_RT_SHADOWS) != 0u &&
+                     max_traced <= (uint64_t)g->hit_cap;
+    if (use_split) {
+        uint32_t hdr[5] = { 0u, 1u, 1u, 0u, g->hit_cap };
+        vkCmdUpdateBuffer(cb, g->hit_buf, 0u, sizeof(hdr), hdr);
+    }
+
     uint32_t continuous = g->light_history && !views->reset_history &&
                           ubo->flags[0] == g->last_light_frame + 1u;
     vkCmdPushConstants(cb, g->light_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(continuous), &continuous);
@@ -1004,19 +1093,6 @@ bool rt_gi_record(RtGi *g, VkCommandBuffer cb, RtScene *scene, RtDdgi *ddgi,
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->light_pipe);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->light_layout, 0u, 2u, lsets, 0u, NULL);
     vkCmdDispatch(cb, RT_LIGHT_GRID_X, RT_LIGHT_GRID_Y, 1u);
-
-    VkMemoryBarrier2 lmb = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-        .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
-    };
-    VkDependencyInfo ldep = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .memoryBarrierCount = 1u,
-        .pMemoryBarriers = &lmb,
-    };
     RT_BARRIER2(cb, &ldep);
 
     // Match lights across tiles and compact active IDs once per frame.
@@ -1032,10 +1108,78 @@ bool rt_gi_record(RtGi *g, VkCommandBuffer cb, RtScene *scene, RtDdgi *ddgi,
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->layout, 0u, 4u, sets, 0u, NULL);
     vkCmdDispatch(cb, (g->trace_width + 7u) / 8u, (g->trace_height + 7u) / 8u, 1u);
 
-    RT_BARRIER2(cb, &ldep);
-    RT_GP_MARK(cb, "rt: gi 1st-bounce (%ux%u)", g->trace_width, g->trace_height);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pipe);
-    vkCmdDispatch(cb, (g->trace_width + 7u) / 8u, (g->trace_height + 7u) / 8u, 1u);
+    if (use_split) {
+        VkImageMemoryBarrier2 raw_ib = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = g->raw_image,
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u },
+        };
+        VkBufferMemoryBarrier2 hbb = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = g->hit_buf,
+            .offset = 0u,
+            .size = VK_WHOLE_SIZE,
+        };
+        VkDependencyInfo tdep = {
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .bufferMemoryBarrierCount = 1u, .pBufferMemoryBarriers = &hbb,
+            .imageMemoryBarrierCount = 1u, .pImageMemoryBarriers = &raw_ib,
+        };
+        RT_BARRIER2(cb, &tdep);
+        RT_GP_MARK(cb, "rt: gi 1st-bounce (%ux%u)", g->trace_width, g->trace_height);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->trace_pipe);
+        vkCmdDispatch(cb, (g->trace_width + 7u) / 8u, (g->trace_height + 7u) / 8u, 1u);
+
+        VkBufferMemoryBarrier2 sbb = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = g->hit_buf,
+            .offset = 0u,
+            .size = VK_WHOLE_SIZE,
+        };
+        VkDependencyInfo sdep = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .bufferMemoryBarrierCount = 1u, .pBufferMemoryBarriers = &sbb };
+        RT_BARRIER2(cb, &sdep);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->shade_pipe);
+        vkCmdDispatchIndirect(cb, g->hit_buf, 0u);
+    } else {
+        VkImageMemoryBarrier2 raw_ib = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = g->raw_image,
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u },
+        };
+        VkDependencyInfo rdep = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1u, .pImageMemoryBarriers = &raw_ib };
+        RT_BARRIER2(cb, &rdep);
+        RT_GP_MARK(cb, "rt: gi 1st-bounce (%ux%u)", g->trace_width, g->trace_height);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->pipe);
+        vkCmdDispatch(cb, (g->trace_width + 7u) / 8u, (g->trace_height + 7u) / 8u, 1u);
+    }
 
     VkImageMemoryBarrier2 post_ib = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,

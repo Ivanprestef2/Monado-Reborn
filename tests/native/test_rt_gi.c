@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     VkDevice dev;
     RtTestVkDispatch dispatch;
+    bool compute_subgroup32;
 } RtTestVkG;
 
 typedef struct {
@@ -268,6 +269,12 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDispatch(VkCommandBuffer cb, uint32_t gx, uint32
     (void)cb;
     if (gx == 1 && gy == 1 && gz == 1) ++g_mock.single_group_calls;
     ++g_mock.dispatch_calls;
+}
+VKAPI_ATTR void VKAPI_CALL vkCmdDispatchIndirect(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off) {
+    (void)cb; (void)buf; (void)off;
+}
+VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off, VkDeviceSize sz, const void *data) {
+    (void)cb; (void)buf; (void)off; (void)sz; (void)data;
 }
 
 // ---- Unit Tests ----
@@ -605,6 +612,8 @@ static void test_shader_compilation(void) {
         RT_SHD_LIGHT_EXTRACT,
         RT_SHD_LOCAL_LIGHTS,
         RT_SHD_RT_GI,
+        RT_SHD_RT_GI_TRACE,
+        RT_SHD_RT_GI_SHADE,
         RT_SHD_RT_SHADOW,
         RT_SHD_SHADOW_TEMPORAL,
         RT_SHD_SHADOW_ATROUS,

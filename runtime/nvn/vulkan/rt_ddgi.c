@@ -783,11 +783,11 @@ bool rt_ddgi_update(RtDdgi *d, VkCommandBuffer cb, RtScene *scene,
 
     rt_ddgi_ensure_ready(d, cb);
 
-    // 1. TRACE: rays_per_probe threads x total_probes groups.
+    // 1. TRACE: rays_per_probe threads x total_probes groups (local_size_x = 32 matches 32 rpp = full Wave32).
     VkDescriptorSet trace_sets[4] = { set0, set1, d->set2_sets[ring], d->ray_set };
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, d->trace_pipe);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, d->trace_layout, 0u, 4u, trace_sets, 0u, NULL);
-    vkCmdDispatch(cb, (d->desc.rays_per_probe + 63u) / 64u, d->total_probes, 1u);
+    vkCmdDispatch(cb, (d->desc.rays_per_probe + 31u) / 32u, d->total_probes, 1u);
 
     // Barrier: ray_buf write -> read; atlases read -> read/write.
     VkMemoryBarrier2 mb_tr = {

@@ -1216,27 +1216,28 @@ bool rt_accel_build_tlas(RtAccel *a, VkCommandBuffer cb) {
     uint32_t active_inst = 0u;
     uint32_t water_inst = 0u;
     VkAccelerationStructureInstanceKHR water[WATER_CAP];
+    VkAccelerationStructureInstanceKHR *dst = ib->mapped ? (VkAccelerationStructureInstanceKHR *)ib->mapped : a->packed;
     for (uint32_t i = 0u; i < max_inst; i++) {
         const RtPendingInstance *pi = &a->pending[i];
         const RtBlasEntry *e = &a->blas[pi->blas_slot];
         if (!e->alive || e->as == VK_NULL_HANDLE || e->as_bda == 0u) continue;
 
-        VkAccelerationStructureInstanceKHR *inst = &a->packed[active_inst];
-        memset(inst, 0, sizeof(*inst));
-        memcpy(inst->transform.matrix, pi->transform, sizeof(float) * 12u);
+        VkAccelerationStructureInstanceKHR inst;
+        memcpy(inst.transform.matrix, pi->transform, sizeof(float) * 12u);
         // Preserve original submission index `i` so instanceCustomIndex always matches RtScene metas[i].
-        inst->instanceCustomIndex = i & 0x00FFFFFFu;
+        inst.instanceCustomIndex = i & 0x00FFFFFFu;
         // Water primary rays use 0x04. Secondary rays use 0x08 so opaque
         // land hits stay in hardware while alpha-tested foliage still runs GLSL.
-        inst->mask = (pi->retained ? 0x02u : 0x03u) | (pi->is_water ? 0x04u : pi->reflected_water ? 0u : 0x08u);
-        inst->instanceShaderBindingTableRecordOffset = 0u;
-        inst->flags = pi->is_opaque
+        inst.mask = (pi->retained ? 0x02u : 0x03u) | (pi->is_water ? 0x04u : pi->reflected_water ? 0u : 0x08u);
+        inst.instanceShaderBindingTableRecordOffset = 0u;
+        inst.flags = pi->is_opaque
             ? (VkGeometryInstanceFlagsKHR)VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR
             : (VkGeometryInstanceFlagsKHR)(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
                                            VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR);
-        inst->accelerationStructureReference = e->as_bda;
+        inst.accelerationStructureReference = e->as_bda;
+        dst[active_inst] = inst;
         if (pi->is_water) {
-            if (water_inst < WATER_CAP) water[water_inst] = *inst;
+            if (water_inst < WATER_CAP) water[water_inst] = inst;
             ++water_inst;
         }
         active_inst++;
@@ -1250,8 +1251,6 @@ bool rt_accel_build_tlas(RtAccel *a, VkCommandBuffer cb) {
         return false;
     }
 
-    memcpy(ib->mapped, a->packed, sizeof(VkAccelerationStructureInstanceKHR) * active_inst);
-
     VkAccelerationStructureGeometryKHR tlas_geom = {
         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
         .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR,
@@ -1264,8 +1263,7 @@ bool rt_accel_build_tlas(RtAccel *a, VkCommandBuffer cb) {
     VkAccelerationStructureBuildGeometryInfoKHR tlas_bgi = {
         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
         .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-        .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-                 VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR,
+        .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR,
         .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
         .geometryCount = 1u,
         .pGeometries = &tlas_geom,
@@ -1804,5 +1802,7 @@ const RtAccelStats *rt_accel_stats(const RtAccel *a) {
 
 const VkAccelerationStructureInstanceKHR *rt_accel_packed_instances(const RtAccel *a, uint32_t *out_count) {
     if (out_count) *out_count = (a && a->tlas_valid) ? a->tlas_instance_count : 0u;
-    return (a && a->tlas_valid) ? a->packed : NULL;
+    if (!a || !a->tlas_valid) return NULL;
+    const void *mapped = a->inst_buf[a->inst_ring % RT_FRAMES_IN_FLIGHT].mapped;
+    return mapped ? (const VkAccelerationStructureInstanceKHR *)mapped : a->packed;
 }

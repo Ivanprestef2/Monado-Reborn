@@ -32,6 +32,7 @@ typedef struct {
 typedef struct {
     VkDevice dev;
     RtTestVkDispatch dispatch;
+    bool compute_subgroup32;
 } RtTestVkG;
 
 extern RtTestVkG g_vk;
@@ -65,10 +66,14 @@ extern void rt_test_destroy_buffer(VkBuffer buf, VmaAllocation mem);
 
 // Shared with RT_GLSL_SURFACE_HISTORY. Each slot contains a VP matrix and RGBA32UI samples.
 enum { HISTORY_SLOTS = 12, HISTORY_INTERVAL = 15, HISTORY_BYTES = HISTORY_SLOTS * (64 + 384 * 216 * 16) };
+enum { RT_REFL_HIT_ITEM_BYTES = 112u, RT_REFL_HIT_HDR_BYTES = 20u, RT_REFL_HIT_CAP = 1048576u };
 
 struct RtReflect {
     VkBuffer history;
     VmaAllocation history_mem;
+    VkBuffer hit_buf;
+    VmaAllocation hit_mem;
+    uint32_t hit_cap;
     VkDescriptorSetLayout history_dsl;
     VkDescriptorPool history_pool;
     VkDescriptorSet history_set;
@@ -92,6 +97,8 @@ struct RtReflect {
     VkShaderModule module;
     VkPipelineLayout layout;
     VkPipeline pipe;
+    VkPipeline trace_pipe;
+    VkPipeline shade_pipe;
     VkShaderModule water_module;
     VkPipeline water_pipe;
     VkDescriptorSetLayout ddgi_dsl_bound;
@@ -136,6 +143,14 @@ static void rt_reflect_destroy_pipeline(RtReflect *r) {
         vkDestroyShaderModule(g_vk.dev, r->water_module, NULL);
         r->water_module = VK_NULL_HANDLE;
     }
+    if (r->shade_pipe != VK_NULL_HANDLE) {
+        vkDestroyPipeline(g_vk.dev, r->shade_pipe, NULL);
+        r->shade_pipe = VK_NULL_HANDLE;
+    }
+    if (r->trace_pipe != VK_NULL_HANDLE) {
+        vkDestroyPipeline(g_vk.dev, r->trace_pipe, NULL);
+        r->trace_pipe = VK_NULL_HANDLE;
+    }
     if (r->pipe != VK_NULL_HANDLE) {
         vkDestroyPipeline(g_vk.dev, r->pipe, NULL);
         r->pipe = VK_NULL_HANDLE;
@@ -164,9 +179,13 @@ static void rt_reflect_destroy_pipeline(RtReflect *r) {
     }
     if (r->history_pool) vkDestroyDescriptorPool(g_vk.dev, r->history_pool, NULL);
     if (r->history_dsl) vkDestroyDescriptorSetLayout(g_vk.dev, r->history_dsl, NULL);
+    if (r->hit_buf) RT_DESTROY_BUFFER(r->hit_buf, r->hit_mem);
     if (r->history) RT_DESTROY_BUFFER(r->history, r->history_mem);
     r->history_pool = VK_NULL_HANDLE;
     r->history_dsl = VK_NULL_HANDLE;
+    r->hit_buf = VK_NULL_HANDLE;
+    r->hit_mem = NULL;
+    r->hit_cap = 0u;
     r->history = VK_NULL_HANDLE;
     r->history_set = VK_NULL_HANDLE;
     r->valid_slots = 0;
@@ -233,11 +252,14 @@ static bool rt_reflect_ensure_fb_set2(RtReflect *r, RtScene *scene) {
 
 static bool rt_reflect_history_init(RtReflect *r) {
     if (r->history_set) return true;
-    VkDescriptorSetLayoutBinding binding = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
-    VkDescriptorSetLayoutCreateInfo dl = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &binding
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
-    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+    VkDescriptorSetLayoutCreateInfo dl = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = bindings
+    };
+    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
     VkDescriptorPoolCreateInfo pool = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size
     };
@@ -253,12 +275,35 @@ static bool rt_reflect_history_init(RtReflect *r) {
         .descriptorSetCount = 1, .pSetLayouts = &r->history_dsl
     };
     if (vkAllocateDescriptorSets(g_vk.dev, &alloc, &r->history_set) != VK_SUCCESS) return false;
+    {
+        uint32_t cap = RT_REFL_HIT_CAP;
+        VkBufferCreateInfo hci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = (VkDeviceSize)RT_REFL_HIT_HDR_BYTES + (VkDeviceSize)cap * RT_REFL_HIT_ITEM_BYTES,
+            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        };
+        if (vkm_buffer(&hci, &ai, VKM_OPTIONAL, "rt_refl_hits", &r->hit_buf, &r->hit_mem, NULL) == VK_SUCCESS &&
+            r->hit_buf != VK_NULL_HANDLE) {
+            r->hit_cap = cap;
+        } else {
+            r->hit_buf = VK_NULL_HANDLE;
+            r->hit_mem = NULL;
+            r->hit_cap = 0u;
+        }
+    }
     VkDescriptorBufferInfo buf = {r->history, 0, HISTORY_BYTES};
-    VkWriteDescriptorSet write = {
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = r->history_set,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .pBufferInfo = &buf
+    VkDescriptorBufferInfo hbuf = {
+        r->hit_buf ? r->hit_buf : r->history, 0,
+        r->hit_buf ? ((VkDeviceSize)RT_REFL_HIT_HDR_BYTES + (VkDeviceSize)r->hit_cap * RT_REFL_HIT_ITEM_BYTES) : HISTORY_BYTES,
     };
-    vkUpdateDescriptorSets(g_vk.dev, 1, &write, 0, NULL);
+    VkWriteDescriptorSet writes[2] = {
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = r->history_set, .dstBinding = 0,
+          .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .pBufferInfo = &buf },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = r->history_set, .dstBinding = 1,
+          .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .pBufferInfo = &hbuf },
+    };
+    vkUpdateDescriptorSets(g_vk.dev, 2, writes, 0, NULL);
     return true;
 }
 
@@ -280,6 +325,14 @@ static bool rt_reflect_ensure_pipeline(RtReflect *r, RtScene *scene, VkDescripto
     if (r->water_module != VK_NULL_HANDLE) {
         vkDestroyShaderModule(g_vk.dev, r->water_module, NULL);
         r->water_module = VK_NULL_HANDLE;
+    }
+    if (r->shade_pipe != VK_NULL_HANDLE) {
+        vkDestroyPipeline(g_vk.dev, r->shade_pipe, NULL);
+        r->shade_pipe = VK_NULL_HANDLE;
+    }
+    if (r->trace_pipe != VK_NULL_HANDLE) {
+        vkDestroyPipeline(g_vk.dev, r->trace_pipe, NULL);
+        r->trace_pipe = VK_NULL_HANDLE;
     }
     if (r->pipe != VK_NULL_HANDLE) {
         vkDestroyPipeline(g_vk.dev, r->pipe, NULL);
@@ -341,6 +394,33 @@ static bool rt_reflect_ensure_pipeline(RtReflect *r, RtScene *scene, VkDescripto
         rt_reflect_destroy_pipeline(r);
         r->pipe_init_failed = true;
         return false;
+    }
+    if (r->hit_buf != VK_NULL_HANDLE) {
+        VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rss = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
+            .requiredSubgroupSize = 32u,
+        };
+        if (rt_shader_source(RT_SHD_RT_REFLECTIONS_TRACE, src, sizeof(src))) {
+            VkShaderModule tm = vk_compile_glsl(src, STAGE_COMPUTE, rt_shader_name(RT_SHD_RT_REFLECTIONS_TRACE));
+            if (tm) {
+                VkComputePipelineCreateInfo tci = cp_ci;
+                tci.stage.module = tm;
+                if (g_vk.compute_subgroup32) tci.stage.pNext = &rss;
+                if (vkCreateComputePipelines(g_vk.dev, VK_NULL_HANDLE, 1u, &tci, NULL, &r->trace_pipe) != VK_SUCCESS)
+                    r->trace_pipe = VK_NULL_HANDLE;
+                vkDestroyShaderModule(g_vk.dev, tm, NULL);
+            }
+        }
+        if (r->trace_pipe != VK_NULL_HANDLE && rt_shader_source(RT_SHD_RT_REFLECTIONS_SHADE, src, sizeof(src))) {
+            VkShaderModule sm = vk_compile_glsl(src, STAGE_COMPUTE, rt_shader_name(RT_SHD_RT_REFLECTIONS_SHADE));
+            if (sm) {
+                VkComputePipelineCreateInfo sci = cp_ci;
+                sci.stage.module = sm;
+                if (vkCreateComputePipelines(g_vk.dev, VK_NULL_HANDLE, 1u, &sci, NULL, &r->shade_pipe) != VK_SUCCESS)
+                    r->shade_pipe = VK_NULL_HANDLE;
+                vkDestroyShaderModule(g_vk.dev, sm, NULL);
+            }
+        }
     }
     if (rt_shader_source(RT_SHD_WATER_REFRACT, src, sizeof(src))) {
         r->water_module = vk_compile_glsl(src, STAGE_COMPUTE, rt_shader_name(RT_SHD_WATER_REFRACT));
@@ -616,19 +696,53 @@ bool rt_reflect_record(RtReflect *r, VkCommandBuffer cb, RtScene *scene,
         r->next_slot = (r->next_slot + 1u) % HISTORY_SLOTS;
         r->valid_slots = count + 1u;
     }
-    VkMemoryBarrier2 memory = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-        .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
-    };
-    VkDependencyInfo sync = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &memory};
-    RT_BARRIER2(cb, &sync);
-    vkCmdPushConstants(cb, r->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
-    VkDescriptorSet sets[4] = { set0, set1, set2, r->history_set };
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->pipe);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->layout, 0u, 4u, sets, 0u, NULL);
-    vkCmdDispatch(cb, (r->trace_width + 7u) / 8u, (r->trace_height + 7u) / 8u, 1u);
+    bool use_split = r->trace_pipe != VK_NULL_HANDLE && r->shade_pipe != VK_NULL_HANDLE &&
+                     r->hit_buf != VK_NULL_HANDLE &&
+                     (uint64_t)r->trace_width * (uint64_t)r->trace_height <= (uint64_t)r->hit_cap * 2u;
+    if (use_split) {
+        uint32_t hdr[5] = { 0u, 1u, 1u, 0u, r->hit_cap };
+        vkCmdUpdateBuffer(cb, r->hit_buf, 0u, sizeof(hdr), hdr);
+        VkMemoryBarrier2 memory = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
+        };
+        VkDependencyInfo sync = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &memory};
+        RT_BARRIER2(cb, &sync);
+        vkCmdPushConstants(cb, r->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
+        VkDescriptorSet sets[4] = { set0, set1, set2, r->history_set };
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->trace_pipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->layout, 0u, 4u, sets, 0u, NULL);
+        vkCmdDispatch(cb, (r->trace_width + 7u) / 8u, (r->trace_height + 7u) / 8u, 1u);
+
+        VkMemoryBarrier2 smb = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+        };
+        VkDependencyInfo sdep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &smb};
+        RT_BARRIER2(cb, &sdep);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->shade_pipe);
+        vkCmdDispatchIndirect(cb, r->hit_buf, 0u);
+    } else {
+        VkMemoryBarrier2 memory = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
+        };
+        VkDependencyInfo sync = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &memory};
+        RT_BARRIER2(cb, &sync);
+        vkCmdPushConstants(cb, r->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
+        VkDescriptorSet sets[4] = { set0, set1, set2, r->history_set };
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->pipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->layout, 0u, 4u, sets, 0u, NULL);
+        vkCmdDispatch(cb, (r->trace_width + 7u) / 8u, (r->trace_height + 7u) / 8u, 1u);
+    }
 
     VkImageMemoryBarrier2 post_ib = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,

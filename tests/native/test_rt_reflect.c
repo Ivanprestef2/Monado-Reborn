@@ -34,6 +34,7 @@ typedef struct {
 typedef struct {
     VkDevice dev;
     RtTestVkDispatch dispatch;
+    bool compute_subgroup32;
 } RtTestVkG;
 
 typedef struct {
@@ -261,6 +262,12 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer cb, VkPipelineLayo
 }
 VKAPI_ATTR void VKAPI_CALL vkCmdDispatch(VkCommandBuffer cb, uint32_t gx, uint32_t gy, uint32_t gz) {
     (void)cb; g_mock.dispatch_calls++; g_mock.last_gx = gx; g_mock.last_gy = gy; g_mock.last_gz = gz;
+}
+VKAPI_ATTR void VKAPI_CALL vkCmdDispatchIndirect(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off) {
+    (void)cb; (void)buf; (void)off;
+}
+VKAPI_ATTR void VKAPI_CALL vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off, VkDeviceSize sz, const void *data) {
+    (void)cb; (void)buf; (void)off; (void)sz; (void)data;
 }
 
 // ---- Tests ----
@@ -655,6 +662,8 @@ static void test_shader_compilation(void) {
         RT_SHD_DIAG_TRAVERSAL,
         RT_SHD_RAW_HIT_RADIANCE,
         RT_SHD_RT_REFLECTIONS,
+        RT_SHD_RT_REFLECTIONS_TRACE,
+        RT_SHD_RT_REFLECTIONS_SHADE,
         RT_SHD_WATER_REFRACT,
     };
     for (size_t i = 0u; i < sizeof(ids) / sizeof(ids[0]); i++) {

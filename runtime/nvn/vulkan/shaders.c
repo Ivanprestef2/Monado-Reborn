@@ -390,12 +390,9 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
     // above 720p internal on RADV (the lighting then laid the planar reflection - a mirror image of the walls and trees
     // - over the road); the optimized SPIR-V of the same GLSL is correct. Those few shaders always compile optimized.
     bool needs_opt = want_opt && stage == STAGE_FRAGMENT && (strstr(src, "imageLoad(") || strstr(src, "imageStore("));
-    // These built-in kernels run even at half RT resolution. Pay the
-    // optimizer cost once on a cold cache, preserving explicit opt-outs.
-    if (want_opt && stage == STAGE_COMPUTE && name &&
-        (!strcmp(name, "rt_gi.comp") || !strcmp(name, "rt_reflections.comp") ||
-         !strcmp(name, "rt_shadow.comp") || !strcmp(name, "rt_ddgi_trace.comp") ||
-         !strcmp(name, "rt_bilateral_upsample.comp") || !strcmp(name, "rt_pbr_composite.comp")))
+    // All built-in RT compute kernels compile once per process and cache on disk.
+    // Pay the SPIR-V optimizer cost once on a cold cache (avoids O0 scratch spills e.g. in water refract).
+    if (want_opt && stage == STAGE_COMPUTE && name && strncmp(name, "rt_", 3) == 0)
         needs_opt = true;
     if (want_opt && !needs_opt && !getenv("XCDE_PRECOMPILING") && !getenv("LARECOMP_VK_OPT") && !getenv("XCDE_FS_OPT")) {
         compile_opt = false;
