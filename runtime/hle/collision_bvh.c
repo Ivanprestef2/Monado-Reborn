@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 // [XCDE] Wave 12: On x86-64-v2 (no hardware FMA3), libm fmaf() is a slow PLT call that
 // spills all XMM registers. Since float*float (48b) is exact in double (53b), computing
@@ -1069,6 +1072,10 @@ static uint32_t col_bvh_traverse(Cpu *c, uint64_t self, uint32_t root_idx) {
     // Cache query AABB / segment floats in locals; reload only on leaf hit or non-self child call.
     const float *q = (const float *)(uintptr_t)(*(const uint64_t *)(uintptr_t)(adj_this + 0x18));
     float q0 = q[0], q1 = q[1], q2 = q[2], q4 = q[4], q5 = q[5], q6 = q[6];
+#if defined(__SSE2__)
+    __m128 v_qmax = _mm_setr_ps(q0, q1, q2, 0.0f);
+    __m128 v_qmin = _mm_setr_ps(q4, q5, q6, 0.0f);
+#endif
     float q16 = 0.0f, q17 = 0.0f, q18 = 0.0f;
     float q20 = 0.0f, q21 = 0.0f, q22 = 0.0f;
     float q24 = 0.0f, q25 = 0.0f, q26 = 0.0f;
@@ -1088,12 +1095,19 @@ static uint32_t col_bvh_traverse(Cpu *c, uint64_t self, uint32_t root_idx) {
 
     while (sp > 0) {
         uint32_t node_idx = stk[--sp];
+        if (sp > 0) __builtin_prefetch((const void *)(uintptr_t)(aabbs + ((uint64_t)stk[sp - 1] << 5)), 0, 1);
         uint64_t p_max = aabbs + ((uint64_t)node_idx << 5);
         const float *n_max = (const float *)(uintptr_t)p_max;
         const float *n_min = n_max + 4;
 
+#if defined(__SSE2__)
+        __m128 v_nmax = _mm_loadu_ps(n_max);
+        __m128 v_nmin = _mm_loadu_ps(n_min);
+        uint32_t rej = (_mm_movemask_ps(_mm_or_ps(_mm_cmpgt_ps(v_nmin, v_qmax), _mm_cmpgt_ps(v_qmin, v_nmax))) & 7) != 0u;
+#else
         uint32_t rej = (n_min[0] > q0 || n_min[1] > q1 || n_min[2] > q2 ||
                         q4 > n_max[0] || q5 > n_max[1] || q6 > n_max[2]) ? 1u : 0u;
+#endif
         if (!rej && rej_is_seg) {
             float hx = (n_max[0] - n_min[0]) * 0.5f;
             float hy = (n_max[1] - n_min[1]) * 0.5f;
@@ -1222,6 +1236,10 @@ static uint32_t col_bvh_traverse(Cpu *c, uint64_t self, uint32_t root_idx) {
         if (__builtin_expect(reload_q, 0)) {
             q = (const float *)(uintptr_t)(*(const uint64_t *)(uintptr_t)(adj_this + 0x18));
             q0 = q[0]; q1 = q[1]; q2 = q[2]; q4 = q[4]; q5 = q[5]; q6 = q[6];
+#if defined(__SSE2__)
+            v_qmax = _mm_setr_ps(q0, q1, q2, 0.0f);
+            v_qmin = _mm_setr_ps(q4, q5, q6, 0.0f);
+#endif
             if (rej_is_seg) {
                 q16 = q[16]; q17 = q[17]; q18 = q[18];
                 q20 = q[20]; q21 = q[21]; q22 = q[22];

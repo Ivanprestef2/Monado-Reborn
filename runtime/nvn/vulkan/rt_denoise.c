@@ -196,30 +196,6 @@ static bool dn_create_img(DnImage *im, VkFormat fmt, uint32_t w, uint32_t h, con
     return true;
 }
 
-static void dn_barrier_img(VkCommandBuffer cb, DnImage *im, VkAccessFlags2 src_a, VkAccessFlags2 dst_a) {
-    if (!im || im->img == VK_NULL_HANDLE) return;
-    VkImageMemoryBarrier2 ib = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = im->ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-        .srcAccessMask = im->ready ? src_a : 0,
-        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .dstAccessMask = dst_a,
-        .oldLayout = im->ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = im->img,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u },
-    };
-    VkDependencyInfo dep = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1u,
-        .pImageMemoryBarriers = &ib,
-    };
-    RT_BARRIER2(cb, &dep);
-    im->ready = true;
-}
-
 static void dn_destroy_targets(RtDenoise *dn, bool defer) {
     dn_destroy_img(&dn->mv_full, defer);
     dn_destroy_img(&dn->mv_half, defer);
@@ -461,21 +437,46 @@ static VkDescriptorSet dn_alloc_set(RtDenoise *dn, VkDescriptorSetLayout dsl) {
     return set;
 }
 
-static bool dn_run_channel(RtDenoise *dn, VkCommandBuffer cb, bool is_refl,
-                           VkImageView raw_view, VkImageView etc_view,
-                           DnImage hist[2], DnImage moments[2], DnImage atrous[2], DnImage var_ping[2],
-                           uint32_t cur, uint32_t prev, uint32_t n_atrous,
-                           VkImage *out_img, VkImageView *out_view) {
+static void dn_barrier_batch(VkCommandBuffer cb, DnImage **imgs, uint32_t count,
+                             VkAccessFlags2 src_a, VkAccessFlags2 dst_a) {
+    VkImageMemoryBarrier2 bars[8];
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < count && n < 8u; i++) {
+        DnImage *im = imgs[i];
+        if (!im || im->img == VK_NULL_HANDLE) continue;
+        bars[n++] = (VkImageMemoryBarrier2){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = im->ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+            .srcAccessMask = im->ready ? src_a : 0,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = dst_a,
+            .oldLayout = im->ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = im->img,
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u },
+        };
+        im->ready = true;
+    }
+    if (n == 0u) return;
+    VkDependencyInfo dep = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = n,
+        .pImageMemoryBarriers = bars,
+    };
+    RT_BARRIER2(cb, &dep);
+}
+
+static bool dn_dispatch_temporal(RtDenoise *dn, VkCommandBuffer cb, bool is_refl,
+                                 VkImageView raw_view, VkImageView etc_view,
+                                 DnImage hist[2], DnImage moments[2],
+                                 uint32_t cur, uint32_t prev) {
     VkPipeline temp_pipe = is_refl ? dn->pipe_temp_refl : dn->pipe_temp_gi;
-    VkPipeline atrous_pipe = is_refl ? dn->pipe_atrous_refl : dn->pipe_atrous_gi;
     uint32_t gx = (dn->trace_width + 7u) / 8u;
     uint32_t gy = (dn->trace_height + 7u) / 8u;
     VkDescriptorBufferInfo ubo_bi = { dn->ubo_buf[dn->ring_idx % RT_FRAMES_IN_FLIGHT], 0u, sizeof(RtDenoiseUBO) };
     VkSampler s = dn->nearest_sampler;
-
-    // Temporal pass
-    dn_barrier_img(cb, &hist[cur], VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-    dn_barrier_img(cb, &moments[cur], VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
     VkDescriptorSet tset = dn_alloc_set(dn, dn->dsl_temp);
     if (tset == VK_NULL_HANDLE) return false;
@@ -512,66 +513,53 @@ static bool dn_run_channel(RtDenoise *dn, VkCommandBuffer cb, bool is_refl,
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, temp_pipe);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, dn->pl_temp, 0u, 1u, &tset, 0u, NULL);
     vkCmdDispatch(cb, gx, gy, 1u);
+    return true;
+}
 
-    dn_barrier_img(cb, &hist[cur], VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    dn_barrier_img(cb, &moments[cur], VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+static bool dn_dispatch_atrous(RtDenoise *dn, VkCommandBuffer cb, bool is_refl,
+                               VkImageView etc_view, uint32_t cur,
+                               DnImage *src_r, DnImage *src_m, DnImage *dst_r, DnImage *dst_m,
+                               uint32_t p, uint32_t n_atrous) {
+    VkPipeline atrous_pipe = is_refl ? dn->pipe_atrous_refl : dn->pipe_atrous_gi;
+    uint32_t gx = (dn->trace_width + 7u) / 8u;
+    uint32_t gy = (dn->trace_height + 7u) / 8u;
+    VkDescriptorBufferInfo ubo_bi = { dn->ubo_buf[dn->ring_idx % RT_FRAMES_IN_FLIGHT], 0u, sizeof(RtDenoiseUBO) };
+    VkSampler s = dn->nearest_sampler;
 
-    DnImage *src_r = &hist[cur];
-    DnImage *src_m = &moments[cur];
-    if (n_atrous > RT_DENOISE_MAX_ATROUS_PASSES) n_atrous = RT_DENOISE_MAX_ATROUS_PASSES;
-
-    for (uint32_t p = 0u; p < n_atrous; p++) {
-        // Ping-pong radiance into atrous[0..1] and variance into dedicated var_ping[0..1],
-        // leaving moments[cur] untouched for next frame's temporal reprojection.
-        DnImage *dst_r = &atrous[p & 1u];
-        DnImage *dst_m = &var_ping[p & 1u];
-        dn_barrier_img(cb, dst_r, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-        dn_barrier_img(cb, dst_m, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-
-        VkDescriptorSet aset = dn_alloc_set(dn, dn->dsl_atrous);
-        if (aset == VK_NULL_HANDLE) return false;
-        VkDescriptorImageInfo ai_info[8] = {
-            { s, src_r->view, VK_IMAGE_LAYOUT_GENERAL },
-            { s, src_m->view, VK_IMAGE_LAYOUT_GENERAL },
-            { s, dn->hist_depth[cur].view, VK_IMAGE_LAYOUT_GENERAL },
-            { s, dn->hist_normal[cur].view, VK_IMAGE_LAYOUT_GENERAL },
-            { s, dn->hist_matid[cur].view, VK_IMAGE_LAYOUT_GENERAL },
-            { s, etc_view, VK_IMAGE_LAYOUT_GENERAL },
-            { VK_NULL_HANDLE, dst_r->view, VK_IMAGE_LAYOUT_GENERAL },
-            { VK_NULL_HANDLE, dst_m->view, VK_IMAGE_LAYOUT_GENERAL },
+    VkDescriptorSet aset = dn_alloc_set(dn, dn->dsl_atrous);
+    if (aset == VK_NULL_HANDLE) return false;
+    VkDescriptorImageInfo ai_info[8] = {
+        { s, src_r->view, VK_IMAGE_LAYOUT_GENERAL },
+        { s, src_m->view, VK_IMAGE_LAYOUT_GENERAL },
+        { s, dn->hist_depth[cur].view, VK_IMAGE_LAYOUT_GENERAL },
+        { s, dn->hist_normal[cur].view, VK_IMAGE_LAYOUT_GENERAL },
+        { s, dn->hist_matid[cur].view, VK_IMAGE_LAYOUT_GENERAL },
+        { s, etc_view, VK_IMAGE_LAYOUT_GENERAL },
+        { VK_NULL_HANDLE, dst_r->view, VK_IMAGE_LAYOUT_GENERAL },
+        { VK_NULL_HANDLE, dst_m->view, VK_IMAGE_LAYOUT_GENERAL },
+    };
+    VkWriteDescriptorSet aw[9];
+    aw[0] = (VkWriteDescriptorSet){
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = aset, .dstBinding = 0u,
+        .descriptorCount = 1u, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &ubo_bi,
+    };
+    for (uint32_t i = 0u; i < 8u; i++) {
+        bool is_img = (i >= 6u);
+        aw[i + 1u] = (VkWriteDescriptorSet){
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = aset, .dstBinding = i + 1u,
+            .descriptorCount = 1u,
+            .descriptorType = is_img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &ai_info[i],
         };
-        VkWriteDescriptorSet aw[9];
-        aw[0] = (VkWriteDescriptorSet){
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = aset, .dstBinding = 0u,
-            .descriptorCount = 1u, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &ubo_bi,
-        };
-        for (uint32_t i = 0u; i < 8u; i++) {
-            bool is_img = (i >= 6u);
-            aw[i + 1u] = (VkWriteDescriptorSet){
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = aset, .dstBinding = i + 1u,
-                .descriptorCount = 1u,
-                .descriptorType = is_img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .pImageInfo = &ai_info[i],
-            };
-        }
-        vkUpdateDescriptorSets(g_vk.dev, 9u, aw, 0u, NULL);
-        // Only intermediate passes feed variance into another filter. Temporal
-        // history lives in moments[cur], independent of these scratch images.
-        int32_t pc[4] = { 1 << (p < 5u ? p : 4u), (int32_t)p, p + 1u < n_atrous, 0 };
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, atrous_pipe);
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, dn->pl_atrous, 0u, 1u, &aset, 0u, NULL);
-        vkCmdPushConstants(cb, dn->pl_atrous, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u, pc);
-        vkCmdDispatch(cb, gx, gy, 1u);
-
-        dn_barrier_img(cb, dst_r, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-        dn_barrier_img(cb, dst_m, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-        src_r = dst_r;
-        src_m = dst_m;
-        if (is_refl) dn->stats.atrous_refl_passes++;
-        else dn->stats.atrous_gi_passes++;
     }
-    *out_img = src_r->img;
-    *out_view = src_r->view;
+    vkUpdateDescriptorSets(g_vk.dev, 9u, aw, 0u, NULL);
+    int32_t pc[4] = { 1 << (p < 5u ? p : 4u), (int32_t)p, p + 1u < n_atrous, 0 };
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, atrous_pipe);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, dn->pl_atrous, 0u, 1u, &aset, 0u, NULL);
+    vkCmdPushConstants(cb, dn->pl_atrous, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 16u, pc);
+    vkCmdDispatch(cb, gx, gy, 1u);
+    if (is_refl) dn->stats.atrous_refl_passes++;
+    else dn->stats.atrous_gi_passes++;
     return true;
 }
 
@@ -736,20 +724,20 @@ bool rt_denoise_record(RtDenoise *dn, VkCommandBuffer cb, const RtDenoiseInput *
     rt_cmd_label_begin(&dn->dispatch, cb, "RT: SVGF Denoise", lbl);
 
     // Ensure history images are in GENERAL layout before sampling prev buffers on first frame.
-    if (!dn->hist_depth[prev].ready) dn_barrier_img(cb, &dn->hist_depth[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
-    if (!dn->hist_normal[prev].ready) dn_barrier_img(cb, &dn->hist_normal[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
-    if (!dn->hist_matid[prev].ready) dn_barrier_img(cb, &dn->hist_matid[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
-    if (!dn->gi_hist[prev].ready) dn_barrier_img(cb, &dn->gi_hist[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
-    if (!dn->gi_moments[prev].ready) dn_barrier_img(cb, &dn->gi_moments[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
-    if (!dn->refl_hist[prev].ready) dn_barrier_img(cb, &dn->refl_hist[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
-    if (!dn->refl_moments[prev].ready) dn_barrier_img(cb, &dn->refl_moments[prev], 0, VK_ACCESS_2_SHADER_READ_BIT);
+    DnImage *prev_init[7];
+    uint32_t prev_init_n = 0u;
+    if (!dn->hist_depth[prev].ready) prev_init[prev_init_n++] = &dn->hist_depth[prev];
+    if (!dn->hist_normal[prev].ready) prev_init[prev_init_n++] = &dn->hist_normal[prev];
+    if (!dn->hist_matid[prev].ready) prev_init[prev_init_n++] = &dn->hist_matid[prev];
+    if (!dn->gi_hist[prev].ready) prev_init[prev_init_n++] = &dn->gi_hist[prev];
+    if (!dn->gi_moments[prev].ready) prev_init[prev_init_n++] = &dn->gi_moments[prev];
+    if (!dn->refl_hist[prev].ready) prev_init[prev_init_n++] = &dn->refl_hist[prev];
+    if (!dn->refl_moments[prev].ready) prev_init[prev_init_n++] = &dn->refl_moments[prev];
+    if (prev_init_n) dn_barrier_batch(cb, prev_init, prev_init_n, 0, VK_ACCESS_2_SHADER_READ_BIT);
 
-    // 1. Internal MV & G-Buffer snapshot
-    dn_barrier_img(cb, &dn->mv_full, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-    dn_barrier_img(cb, &dn->mv_half, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-    dn_barrier_img(cb, &dn->hist_depth[cur], VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-    dn_barrier_img(cb, &dn->hist_normal[cur], VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-    dn_barrier_img(cb, &dn->hist_matid[cur], VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+    // 1. Internal MV & G-Buffer snapshot (batched image barriers)
+    DnImage *mv_imgs[5] = { &dn->mv_full, &dn->mv_half, &dn->hist_depth[cur], &dn->hist_normal[cur], &dn->hist_matid[cur] };
+    dn_barrier_batch(cb, mv_imgs, 5u, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
     VkDescriptorSet mvset = dn_alloc_set(dn, dn->dsl_mv);
     if (mvset == VK_NULL_HANDLE) {
@@ -789,28 +777,54 @@ bool rt_denoise_record(RtDenoise *dn, VkCommandBuffer cb, const RtDenoiseInput *
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, dn->pl_mv, 0u, 1u, &mvset, 0u, NULL);
     vkCmdDispatch(cb, (dn->full_width + 7u) / 8u, (dn->full_height + 7u) / 8u, 1u);
 
-    dn_barrier_img(cb, &dn->mv_full, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    dn_barrier_img(cb, &dn->mv_half, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    dn_barrier_img(cb, &dn->hist_depth[cur], VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    dn_barrier_img(cb, &dn->hist_normal[cur], VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    dn_barrier_img(cb, &dn->hist_matid[cur], VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+    dn_barrier_batch(cb, mv_imgs, 5u, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
 
-    // 2. Diffuse RTGI SVGF
-    if (in->do_gi && in->raw_gi_view != VK_NULL_HANDLE) {
+    // 2. Diffuse RTGI SVGF (sequential for L2 locality, batched barriers)
+    bool run_gi = in->do_gi && in->raw_gi_view != VK_NULL_HANDLE;
+    bool run_rf = in->do_refl && in->raw_refl_view != VK_NULL_HANDLE;
+    if (run_gi) {
+        DnImage *t_dst[2] = { &dn->gi_hist[cur], &dn->gi_moments[cur] };
+        dn_barrier_batch(cb, t_dst, 2u, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+        if (!dn_dispatch_temporal(dn, cb, false, in->raw_gi_view, in->material_etc_view,
+                                  dn->gi_hist, dn->gi_moments, cur, prev)) goto failed;
+        dn_barrier_batch(cb, t_dst, 2u, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+
         uint32_t ngi = cfg ? cfg->svfg_atrous_gi : 3u;
         if (dn->half_res && ngi < 4u) ngi++;
-        if (!dn_run_channel(dn, cb, false, in->raw_gi_view, in->material_etc_view,
-                       dn->gi_hist, dn->gi_moments, dn->gi_atrous, dn->gi_var_ping,
-                       cur, prev, ngi, &dn->out_gi_image, &dn->out_gi_view)) goto failed;
+        if (ngi > RT_DENOISE_MAX_ATROUS_PASSES) ngi = RT_DENOISE_MAX_ATROUS_PASSES;
+        DnImage *sr = &dn->gi_hist[cur], *sm = &dn->gi_moments[cur];
+        for (uint32_t p = 0u; p < ngi; p++) {
+            DnImage *dr = &dn->gi_atrous[p & 1u], *dm = &dn->gi_var_ping[p & 1u];
+            DnImage *a_dst[2] = { dr, dm };
+            dn_barrier_batch(cb, a_dst, 2u, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+            if (!dn_dispatch_atrous(dn, cb, false, in->material_etc_view, cur, sr, sm, dr, dm, p, ngi)) goto failed;
+            dn_barrier_batch(cb, a_dst, 2u, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            sr = dr; sm = dm;
+        }
+        dn->out_gi_image = sr->img; dn->out_gi_view = sr->view;
     }
 
-    // 3. Glossy RT Reflections SVGF
-    if (in->do_refl && in->raw_refl_view != VK_NULL_HANDLE) {
+    // 3. Glossy Reflections SVGF (sequential for L2 locality, batched barriers)
+    if (run_rf) {
+        DnImage *t_dst[2] = { &dn->refl_hist[cur], &dn->refl_moments[cur] };
+        dn_barrier_batch(cb, t_dst, 2u, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+        if (!dn_dispatch_temporal(dn, cb, true, in->raw_refl_view, in->material_etc_view,
+                                  dn->refl_hist, dn->refl_moments, cur, prev)) goto failed;
+        dn_barrier_batch(cb, t_dst, 2u, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+
         uint32_t nrf = cfg ? cfg->svfg_atrous_refl : 2u;
         if (dn->half_res && nrf < 4u) nrf = 4u;
-        if (!dn_run_channel(dn, cb, true, in->raw_refl_view, in->material_etc_view,
-                       dn->refl_hist, dn->refl_moments, dn->refl_atrous, dn->refl_var_ping,
-                       cur, prev, nrf, &dn->out_refl_image, &dn->out_refl_view)) goto failed;
+        if (nrf > RT_DENOISE_MAX_ATROUS_PASSES) nrf = RT_DENOISE_MAX_ATROUS_PASSES;
+        DnImage *sr = &dn->refl_hist[cur], *sm = &dn->refl_moments[cur];
+        for (uint32_t p = 0u; p < nrf; p++) {
+            DnImage *dr = &dn->refl_atrous[p & 1u], *dm = &dn->refl_var_ping[p & 1u];
+            DnImage *a_dst[2] = { dr, dm };
+            dn_barrier_batch(cb, a_dst, 2u, VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+            if (!dn_dispatch_atrous(dn, cb, true, in->material_etc_view, cur, sr, sm, dr, dm, p, nrf)) goto failed;
+            dn_barrier_batch(cb, a_dst, 2u, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            sr = dr; sm = dm;
+        }
+        dn->out_refl_image = sr->img; dn->out_refl_view = sr->view;
     }
 
     rt_cmd_label_end(&dn->dispatch, cb);
