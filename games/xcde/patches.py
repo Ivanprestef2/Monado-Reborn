@@ -383,6 +383,18 @@ PATCHES[0x70003f4c0c] = Patch(0x36000280, _footstep_marker, 'T-FOOTSTEP-TIMING',
                               'tbz w0, #0 - follower foot marker replay guard')
 
 
+# [XCDE] GitHub #511: read the battle vision flags before the replay state dispatch. x0 and
+# x1 still hold the controller and UpdateInfo here. State 4 waits at 5694cc
+# for a replay result handled at 566c98.
+def _vision_replay_flags(gen, addr):
+    return ('{ extern uint32_t xcde_vision_replay_flags(uint64_t, uint64_t); '
+            'c->x[8] = xcde_vision_replay_flags(c->x[0], c->x[1]); }')
+
+
+PATCHES[0x7000569220] = LocalOpPatch(0xb94002c8, _vision_replay_flags, 'GH-511',
+                                    'ldr w8, [x22] - bound the battle vision replay wait')
+
+
 # [XCDE] Menu hold/repeat timers above 30 FPS. f_7000578b50 advanced every pad
 # hold/repeat timer by the fixed simulation step at UpdateInfo+4 (1/30 s), once
 # per presented frame, so at 120 FPS a short tap repeated and held directions
