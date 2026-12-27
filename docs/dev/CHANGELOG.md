@@ -577,7 +577,7 @@ Review follow-ups on the two commits above (the Windows runtime is still not exe
 - **Task ledger:** reviewed every open item in [`tasks.md`](tasks.md). 28 items done by later work are closed with
   their evidence, and the rest are grouped in the new "Release review" section: what must close before 1.0, what is
   fixed and waiting for confirmation, known bugs, and the backlog after 1.0.
-- Draft release notes: [`RELEASE_NOTES_v21.0.0.md`](../../RELEASE_NOTES_v21.0.0.md).
+- Draft release notes are kept locally (gitignored).
 
 ## 2026-12-07 — Japanese gameplay subtitles
 
