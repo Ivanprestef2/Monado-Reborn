@@ -170,7 +170,7 @@ class LauncherManifest(unittest.TestCase):
 
     def test_manifest_starts_the_windows_launcher_or_linux_entry_point(self):
         start = self.manifest()['start']
-        self.assertEqual(start['program'], ['build/xcde_launcher.exe', 'Monado-x86_64.AppImage', 'AppRun'])  # (AppRun: the tarball)
+        self.assertEqual(start['program'], ['Monado.exe', 'Monado-x86_64.AppImage', 'AppRun'])  # (AppRun: the tarball)
         self.assertEqual(start['args'], ['--game', '{input:game}'])
 
     def test_manifest_keeps_the_linux_data_in_the_install_folder(self):

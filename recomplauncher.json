@@ -15,9 +15,10 @@
     }
   ],
   "start": {
-    "program": ["build/xcde_launcher.exe", "Monado-x86_64.AppImage", "AppRun"],
+    "program": ["Monado.exe", "Monado-x86_64.AppImage", "AppRun"],
     "args": ["--game", "{input:game}"],
-    "env": { "MONADO_DATA_ROOT": "{install}" }
+    "env": { "MONADO_DATA_ROOT": "{install}" },
+    "opens": "game"
   },
   "prepare": {
     "program": ["build/gamebuild/monado-gamebuild.exe", "Monado-x86_64.AppImage", "AppRun"],
@@ -36,7 +37,11 @@
   },
   "system": {
     "windows": { "version": "10", "graphics": { "vulkan": "1.2" } },
-    "linux": { "glibc": "2.39", "graphics": { "vulkan": "1.2" } }
+    "linux": { "glibc": "2.39", "graphics": { "vulkan": "1.2" } },
+    "minimum": {
+      "cpu": "An x86-64-v2 CPU (SSE4.2, POPCNT, CMPXCHG16B)",
+      "gpu": "A Vulkan 1.2+ driver"
+    }
   },
   "config": [
     {
