@@ -821,6 +821,7 @@ static void create_device(void) {
             vkGetPhysicalDeviceProperties2(g_vk.phys, &pq);
             fsr4_sub32 = p13.minSubgroupSize <= 32 && p13.maxSubgroupSize >= 32 &&
                          (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+            g_vk.compute_subgroup32 = fsr4_sub32;
         }
         if (fsr4_deriv_ext) { fsr4_deriv.pNext = f.pNext; f.pNext = &fsr4_deriv; }
 #ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME

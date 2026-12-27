@@ -537,6 +537,11 @@ bool rt_composite_record_upsample(RtComposite *c, VkCommandBuffer cb, const RtCo
 
     (void)cmp_prepare_ubo(c, in, cfg, true);
     c->ubo_uploaded_this_frame = true;
+    // Full-res tracing already matches full_width x full_height: bypass the identity copy pass
+    // and bind den_gi_view / den_refl_view directly in rt_composite_record_pbr.
+    if (!c->half_res && c->trace_width == c->full_width && c->trace_height == c->full_height) {
+        return true;
+    }
     uint32_t ring = c->ring_idx % RT_FRAMES_IN_FLIGHT;
 
     bool need_up_gi = in->do_gi || in->debug_view == DEBUG_RT_GI_DENOISED;
@@ -647,13 +652,20 @@ bool rt_composite_record_pbr(RtComposite *c, VkCommandBuffer cb, const RtComposi
         rt_cmd_label_end(&c->dispatch, cb);
         return false;
     }
+    bool direct_full = !c->half_res && c->trace_width == c->full_width && c->trace_height == c->full_height;
+    VkImageView gi_in_v = direct_full
+        ? (in->den_gi_view != VK_NULL_HANDLE ? in->den_gi_view : dummy)
+        : c->up_gi.view;
+    VkImageView rf_in_v = direct_full
+        ? (in->den_refl_view != VK_NULL_HANDLE ? in->den_refl_view : dummy)
+        : c->up_refl.view;
     VkDescriptorImageInfo ci[13] = {
         { s, in->depth_view, VK_IMAGE_LAYOUT_GENERAL },
         { s, in->normal_view, VK_IMAGE_LAYOUT_GENERAL },
         { s, in->albedo_view != VK_NULL_HANDLE ? in->albedo_view : dummy, VK_IMAGE_LAYOUT_GENERAL },
         { s, in->material_etc_view, VK_IMAGE_LAYOUT_GENERAL },
-        { s, c->up_gi.view, VK_IMAGE_LAYOUT_GENERAL },
-        { s, c->up_refl.view, VK_IMAGE_LAYOUT_GENERAL },
+        { s, gi_in_v, VK_IMAGE_LAYOUT_GENERAL },
+        { s, rf_in_v, VK_IMAGE_LAYOUT_GENERAL },
         { s, in->raw_gi_view != VK_NULL_HANDLE ? in->raw_gi_view : dummy, VK_IMAGE_LAYOUT_GENERAL },
         { s, in->raw_refl_view != VK_NULL_HANDLE ? in->raw_refl_view : dummy, VK_IMAGE_LAYOUT_GENERAL },
         { s, in->mv_view != VK_NULL_HANDLE ? in->mv_view : dummy, VK_IMAGE_LAYOUT_GENERAL },
