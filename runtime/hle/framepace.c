@@ -28,6 +28,8 @@
 
 // [XCDE] T249: one sample per guest frame, independent of presentation/FG and selected FPS.
 static XcdeFrameClock xcde_clock;
+static uint64_t vision_owner;
+static double vision_wait;
 uint64_t xcde_frame_now_ns(void) { return kernel_det() ? kernel_vnow(0) : plat_now_ns(); }
 uint32_t xcde_frame_threshold_current(uint32_t n) { return xcde_frame_threshold(&xcde_clock, n); }
 static XcdeEarlyLimiter early_lim;
@@ -35,10 +37,40 @@ static XcdePresentPacer present_pacer;
 static pthread_mutex_t present_pacer_lock = PTHREAD_MUTEX_INITIALIZER;
 RT_ON_RESET(xcde_clock_reset) {
     memset(&xcde_clock, 0, sizeof xcde_clock);
+    vision_owner = 0;
+    vision_wait = 0;
     xcde_early_limiter_reset(&early_lim);
     pthread_mutex_lock(&present_pacer_lock);
     xcde_present_pacer_reset(&present_pacer);
     pthread_mutex_unlock(&present_pacer_lock);
+}
+
+// #511: battle visions pause combat while replaying an attack. Events 6/7
+// clear the wait at 566cc0, but only 7 finishes the replay. Without a result
+// the controller can stay in state 4 forever.
+uint32_t xcde_vision_replay_flags(uint64_t vision, uint64_t update) {
+    enum { transition = 1u, replay_pending = 2u, skip_replay = 1u << 18 };
+    uint32_t flags = LD32(vision + 0x57a0);
+    if (vision != vision_owner || LD32(vision + 0x579c) != 4 ||
+        (flags & (transition | replay_pending | skip_replay)) != replay_pending) {
+        vision_owner = vision;
+        vision_wait = 0;
+        return flags;
+    }
+
+    // UpdateInfo+8 is elapsed time, independent of the selected frame rate.
+    float dt;
+    memcpy(&dt, (const void *)(uintptr_t)(update + 8), sizeof dt);
+    if (dt > 0 && dt <= 0.25f) vision_wait += dt;
+    if (vision_wait >= 8.0) {
+        LOG("[vision] replay still waiting after 8 s, resuming battle (flags %#x)\n", flags);
+        vision_wait = 0;
+        // Use the game's skip path at 569234. Clearing the wait alone
+        // would rearm it at 5697dc because the final event is missing.
+        flags = (flags & ~replay_pending) | skip_replay;
+        ST32(vision + 0x57a0, flags);
+    }
+    return flags;
 }
 
 extern volatile uint64_t g_vsync_count;  // runtime/hle/vi.c
